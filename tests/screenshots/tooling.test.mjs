@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { createServer } from "node:net";
 import { spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { Script } from "node:vm";
 import { crc32, validatePng } from "../../scripts/screenshots/png.mjs";
 import { updateReadme } from "../../scripts/screenshots/update-readme.mjs";
@@ -318,11 +319,13 @@ test("portable command runner passes spaced paths literally and reports failures
     await stopProcess(running.child);
     const failedLog = command(
         process.execPath,
-        ["-e", "setInterval(()=>{},1000)"],
+        ["-e", "setTimeout(() => {}, 10_000)"],
         { log: join(file, "run.log") },
     );
-    await assert.rejects(failedLog.completion, /ENOENT|ENOTDIR/);
-    await stopProcess(failedLog.child);
+    await Promise.all([
+        assert.rejects(failedLog.completion, /ENOENT|ENOTDIR/),
+        once(failedLog.child, "close", { signal: AbortSignal.timeout(5000) }),
+    ]);
 });
 
 test("occupied port is rejected without stopping the existing server", async (t) => {
