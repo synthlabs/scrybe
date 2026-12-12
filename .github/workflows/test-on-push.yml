@@ -13,7 +13,7 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                platform: [ubuntu-latest, macos-15, windows-latest]
+                platform: [ubuntu-latest, macos-15, windows-2022]
         runs-on: ${{ matrix.platform }}
         timeout-minutes: 90
         env:
@@ -78,6 +78,7 @@ jobs:
               if: runner.os == 'Windows'
               uses: Jimver/cuda-toolkit@b8bf9c6c28f8a92fbb04dcfcaee872e60c57462d # v0.2.36
               with:
+                  cuda: "13.2.0"
                   log-file-suffix: windows.txt
 
             - name: Create Windows CUDA resource directory

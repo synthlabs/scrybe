@@ -12,7 +12,7 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - platform: 'windows-latest'
+          - platform: 'windows-2022'
             args: ''
           - platform: 'macos-15'
             args: '--target universal-apple-darwin'
@@ -89,6 +89,7 @@ jobs:
         id: cuda-toolkit
         if: startsWith(matrix.platform, 'windows')
         with:
+          cuda: "13.2.0"
           log-file-suffix: '${{matrix.platform}}.txt'
 
       - name: Set short SHA
