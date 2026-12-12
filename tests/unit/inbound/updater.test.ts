@@ -1,30 +1,10 @@
-import { test } from "vitest";
 import assert from "node:assert/strict";
-import type { ExternalToast } from "svelte-sonner";
+import { test } from "vitest";
 import type { UpdateErrorStage } from "$utils/updater";
-import {
-    type ToastCall,
-    type UpdaterMocks,
-    useUpdater,
-} from "../../support/unit/updater";
+import { type UpdaterMocks, useUpdater } from "../../support/unit/updater";
 
 function updater(overrides: Partial<Pick<UpdaterMocks, "check">> = {}) {
-    const calls: ToastCall[] = [];
     const errors: { error: unknown; stage: UpdateErrorStage }[] = [];
-    const logs: unknown[][] = [];
-    const toast = Object.fromEntries(
-        ["info", "loading", "error", "dismiss"].map((type) => [
-            type,
-            (message: string, options?: ExternalToast) => {
-                calls.push({
-                    type,
-                    message,
-                    options: options as ToastCall["options"],
-                });
-                return options?.id;
-            },
-        ]),
-    ) as UpdaterMocks["toast"];
     const api = useUpdater({
         check:
             overrides.check ??
@@ -37,49 +17,47 @@ function updater(overrides: Partial<Pick<UpdaterMocks, "check">> = {}) {
         openUrl: async () => {
             throw new Error("link failure");
         },
-        relaunch: async () => {},
-        toast,
-        logger: {
-            info() {},
-            error(...args) {
-                logs.push(args);
-            },
-        },
     });
     return {
         ...api,
-        calls,
         errors,
-        logs,
         onError: (error: unknown, stage: UpdateErrorStage) =>
             errors.push({ error, stage }),
     };
 }
-const event = { preventDefault() {} } as MouseEvent;
+
+const releaseUrl = "https://example.test/releases";
 
 test("updater callback owns installation errors and removes progress without a second toast or log", async () => {
     const h = updater();
-    await h.checkForAppUpdates("https://example.test/releases", {
+    const controller = await h.checkForAppUpdates(releaseUrl, {
         onError: h.onError,
     });
-    await h.calls
-        .find((call) => call.type === "info")!
-        .options.action.onClick(event);
-    assert.equal(h.errors.length, 1);
-    assert.equal(h.errors[0].stage, "install");
-    assert.equal(h.calls.filter((call) => call.type === "error").length, 0);
-    assert.equal(h.logs.length, 0);
-    assert.equal(h.calls.at(-1)!.type, "dismiss");
+    assert.ok(controller);
+    await controller.triggerPrimaryAction();
+
+    assert.deepEqual(
+        h.errors.map(({ stage }) => stage),
+        ["install"],
+    );
+    assert.deepEqual(h.toast.dismiss.mock.calls, [[controller.toastId]]);
+    assert.deepEqual(
+        h.toast.custom.mock.calls.map(([, options]) => options.id),
+        [controller.toastId, controller.toastId],
+    );
+    assert.equal(h.logger.error.mock.calls.length, 0);
 });
 
-test("legacy updater consumers keep their existing failure toast", async () => {
+test("installation errors without a callback show an error toast and log the failure", async () => {
     const h = updater();
-    await h.checkForAppUpdates("https://example.test/releases");
-    await h.calls
-        .find((call) => call.type === "info")!
-        .options.action.onClick(event);
-    assert.equal(h.calls.filter((call) => call.type === "error").length, 1);
-    assert.equal(h.logs.length, 1);
+    const controller = await h.checkForAppUpdates(releaseUrl);
+    assert.ok(controller);
+    await controller.triggerPrimaryAction();
+
+    assert.equal(controller.phase, "error");
+    assert.equal(controller.statusText, "Update failed: install failure");
+    assert.equal(h.toast.custom.mock.calls.at(-1)?.[1].duration, 6000);
+    assert.equal(h.logger.error.mock.calls.length, 1);
 });
 
 test("update checking and external-link failures reach the callback", async () => {
@@ -88,13 +66,17 @@ test("update checking and external-link failures reach the callback", async () =
             throw new Error("offline");
         },
     });
-    await failed.checkForAppUpdates("https://example.test", {
-        onError: failed.onError,
-    });
-    assert.equal(failed.errors[0].stage, "check");
-    assert.equal(failed.calls.length, 0);
+    assert.equal(
+        await failed.checkForAppUpdates(releaseUrl, {
+            onError: failed.onError,
+        }),
+        null,
+    );
+    assert.equal(failed.errors[0]?.stage, "check");
+    assert.equal(failed.toast.custom.mock.calls.length, 0);
+
     const external = updater();
-    await external.checkForAppUpdates("https://example.test", {
+    const controller = await external.checkForAppUpdates(releaseUrl, {
         onError: external.onError,
         updateAction: {
             kind: "external",
@@ -102,17 +84,36 @@ test("update checking and external-link failures reach the callback", async () =
             url: "https://example.test/install",
         },
     });
-    await external.calls[0].options.action.onClick(event);
-    assert.equal(external.errors[0].stage, "external_update");
-    assert.equal(external.logs.length, 0);
+    assert.ok(controller);
+    await controller.triggerPrimaryAction();
+    assert.equal(external.errors[0]?.stage, "external_update");
+    assert.equal(external.logger.error.mock.calls.length, 0);
 });
 
 test("release-note failures during download reach the same callback", async () => {
-    const h = updater();
-    await h.checkForAppUpdates("https://example.test", { onError: h.onError });
-    await h.calls[0].options.action.onClick(event);
-    await h.calls
-        .find((call) => call.type === "loading")!
-        .options.action.onClick(event);
-    assert.equal(h.errors.at(-1)!.stage, "release_notes");
+    const download = Promise.withResolvers<void>();
+    const h = updater({
+        check: async () => ({
+            version: "1.0",
+            downloadAndInstall: () => download.promise,
+        }),
+    });
+    const controller = await h.checkForAppUpdates(releaseUrl, {
+        onError: h.onError,
+    });
+    assert.ok(controller);
+
+    const installing = controller.triggerPrimaryAction();
+    try {
+        assert.equal(controller.phase, "downloading");
+        await controller.openReleaseNotes();
+        assert.deepEqual(
+            h.errors.map(({ stage }) => stage),
+            ["release_notes"],
+        );
+        assert.equal(h.logger.error.mock.calls.length, 0);
+    } finally {
+        download.resolve();
+        await installing;
+    }
 });
