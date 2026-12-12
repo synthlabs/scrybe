@@ -319,9 +319,9 @@ test("portable command runner passes spaced paths literally and reports failures
     const failedLog = command(
         process.execPath,
         ["-e", "setInterval(()=>{},1000)"],
-        { log: root },
+        { log: join(file, "run.log") },
     );
-    await assert.rejects(failedLog.completion, /EISDIR|EACCES|EPERM/);
+    await assert.rejects(failedLog.completion, /ENOENT|ENOTDIR/);
     await stopProcess(failedLog.child);
 });
 

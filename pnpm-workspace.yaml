@@ -1,6 +1,16 @@
 packages:
     - .
 
-onlyBuiltDependencies:
-    - esbuild
-    - tauri-svelte-synced-store
+allowBuilds:
+    esbuild: true
+    "tauri-svelte-synced-store@https://codeload.github.com/synthlabs/tauri-svelte-synced-store/tar.gz/5108ee753a3c85814882cb43574285fb105196e9": true
+
+minimumReleaseAgeExclude:
+    - '@lucide/svelte@1.91.0'
+    - '@sveltejs/load-config@0.2.4'
+    - bits-ui@2.24.1
+    - svelte-check@4.8.0
+
+overrides:
+    bits-ui>runed: 0.38.0
+    svelte-toolbelt@0.10.7>runed: 0.38.0

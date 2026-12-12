@@ -1,5 +1,7 @@
 <script lang="ts">
-    import type { WhisperSegment } from "$lib/bindings";
+    import type {
+        WhisperSegment_Serialize as WhisperSegment,
+    } from "$lib/bindings";
     import { fmt_segment_timestamp } from "$lib/stores/session.svelte";
 
     interface Props {

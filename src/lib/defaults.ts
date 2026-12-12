@@ -1,8 +1,8 @@
 import type {
-    InternalState,
-    AppState,
-    GateTelemetryState,
-    AudioMetricsState,
+    InternalState_Serialize as InternalState,
+    AppState_Serialize as AppState,
+    GateTelemetryState_Serialize as GateTelemetryState,
+    AudioMetricsState_Serialize as AudioMetricsState,
 } from "./bindings";
 import { DEFAULT_OVERLAY_CONFIG } from "./overlay/layout-math.js";
 

@@ -55,6 +55,7 @@ async function overlayChecks(app: BrowserApp) {
             if (window.applied) window.fixtureStates.app_state.obj = window.applied;
             else window.applied = JSON.parse(JSON.stringify(window.fixtureStates.app_state.obj));
             for (const state of Object.values(window.fixtureStates)) state.ready = true;
+            window.fixtureStates.app_state.revision ??= 0;
             window.editorModule.overlay_test.ready = true;
         })()`);
         await delay(250);

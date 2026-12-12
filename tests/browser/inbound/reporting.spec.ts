@@ -34,9 +34,9 @@ test("Report retries, reviewed diagnostics, inline recovery and global errors", 
     assert.equal(await notificationCount(), 1);
     assert.equal(
         await evaluate(
-            `window.calls.filter(c=>c.command==='plugin:log|log').at(-1).args.keyValues['inbound.handled']`,
+            `window.calls.some(c=>c.command==='plugin:inbound|log_handled' && c.args.message.includes('Fixture'))`,
         ),
-        "true",
+        true,
     );
 
     await contrastReport("compact-action-error");

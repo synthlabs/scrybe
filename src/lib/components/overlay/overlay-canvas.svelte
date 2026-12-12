@@ -1,6 +1,9 @@
 <script lang="ts">
     import { onMount } from "svelte";
-    import type { OverlayConfig, OverlayLayout } from "$lib/bindings";
+    import type {
+        OverlayConfig_Serialize as OverlayConfig,
+        OverlayLayout_Serialize as OverlayLayout,
+    } from "$lib/bindings";
     import CaptionSample from "./caption-sample.svelte";
     import {
         anchorFactors,

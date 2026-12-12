@@ -1,9 +1,9 @@
 import { SyncedState } from "tauri-svelte-synced-store";
 import type {
-    AppState,
-    AudioMetricsState,
-    GateTelemetryState,
-    InternalState,
+    AppState_Serialize as AppState,
+    AudioMetricsState_Serialize as AudioMetricsState,
+    GateTelemetryState_Serialize as GateTelemetryState,
+    InternalState_Serialize as InternalState,
 } from "$lib/bindings";
 import {
     DefaultAppState,
@@ -15,6 +15,7 @@ import {
 export const app_state = new SyncedState<AppState>(
     "app_state",
     DefaultAppState,
+    { mode: "snapshot" },
 );
 export const internal_state = new SyncedState<InternalState>(
     "internal_state",

@@ -1,6 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
-import { SyncedState } from "tauri-svelte-synced-store";
-import type { OverlayConfig, OverlayTestState } from "$lib/bindings";
+import { SyncedState, type UpdateOutcome } from "tauri-svelte-synced-store";
+import type {
+    OverlayConfig_Serialize as OverlayConfig,
+    OverlayTestState_Serialize as OverlayTestState,
+} from "$lib/bindings";
 import { app_state } from "./state.svelte";
 import { configKey } from "$lib/overlay/sample.js";
 import { debounce } from "$lib/overlay/timing.js";
@@ -141,20 +144,32 @@ class OverlayEditor {
     }
 
     async apply() {
-        if (!this.dirty || this.busy || !app_state.ready) return;
+        const baseRevision = app_state.revision;
+        if (
+            !this.dirty ||
+            this.busy ||
+            !app_state.ready ||
+            baseRevision === undefined
+        )
+            return;
         this.busy = true;
         const config = copy(this.config);
         try {
             const value = { ...copy(app_state.obj), overlay_config: config };
-            const accepted = await invoke<boolean>("update_state", {
-                state: {
-                    version: null,
-                    name: "app_state",
-                    value: JSON.stringify(value),
+            const outcome = await invoke<UpdateOutcome<typeof value>>(
+                "update_state",
+                {
+                    state: {
+                        name: "app_state",
+                        baseRevision,
+                        payload: { kind: "full", value },
+                    },
                 },
-            });
-            if (!accepted)
-                throw new Error("The overlay configuration was not accepted.");
+            );
+            if (outcome.status === "stale")
+                throw new Error(
+                    "The overlay configuration changed before it could be applied.",
+                );
             app_state.obj.overlay_config = config;
             this.draft = copy(config);
             this.baseline = configKey(config);

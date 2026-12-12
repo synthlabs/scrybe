@@ -1,6 +1,6 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
-import type { SettingsValues } from "$lib/bindings";
+import type { SettingsValues_Serialize as SettingsValues } from "$lib/bindings";
 import {
     settingsValues,
     sameValues,

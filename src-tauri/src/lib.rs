@@ -1,5 +1,5 @@
 mod overlay;
-use hf_hub::api::sync::Api;
+use hf_hub::{HFClientSync, HFError};
 use overlay::{start_overlay_test, stop_overlay_test, update_overlay_test, OverlayTestState};
 use rust_embed::RustEmbed;
 use scrybe_core::{
@@ -12,7 +12,7 @@ use scrybe_core::{
     whisper::{HallucinationProtectionConfig, WhisperManager},
 };
 use serde::{Deserialize, Serialize};
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "gen_bindings"))]
 use specta_typescript::Typescript;
 use std::{
     collections::HashMap,
@@ -24,7 +24,10 @@ use std::{
 use tauri::TitleBarStyle;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_specta::collect_commands;
-use tauri_svelte_synced_store::{StateSyncer, StateSyncerConfig};
+use tauri_svelte_synced_store::commands as sync_commands;
+use tauri_svelte_synced_store::{
+    StateSyncer, StateSyncerConfig, StateUpdate, SyncError, UpdateOutcome, UpdatePayload,
+};
 use tracing::{debug, error, info};
 use uuid::Uuid;
 use warp::Filter;
@@ -279,7 +282,7 @@ fn accelerated_backend_available(has_nvidia_gpu: bool) -> bool {
 #[folder = "../build"]
 struct Static;
 
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "gen_bindings"))]
 fn repo_root() -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -287,12 +290,9 @@ fn repo_root() -> std::path::PathBuf {
         .to_path_buf()
 }
 
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "gen_bindings"))]
 fn typescript_exporter() -> Typescript {
-    Typescript::default()
-        .formatter(specta_typescript::formatter::prettier)
-        .bigint(specta_typescript::BigIntExportBehavior::Number)
-        .header("/* eslint-disable */")
+    Typescript::default().header("/* eslint-disable */")
 }
 
 #[cfg(debug_assertions)]
@@ -306,7 +306,7 @@ fn binding_exports_enabled() -> bool {
     true
 }
 
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "gen_bindings"))]
 fn export_bindings(builder: &tauri_specta::Builder<tauri::Wry>, path: std::path::PathBuf) {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).expect("Failed to create bindings output directory");
@@ -317,8 +317,26 @@ fn export_bindings(builder: &tauri_specta::Builder<tauri::Wry>, path: std::path:
         .expect("Failed to export typescript bindings");
 }
 
+#[cfg(any(debug_assertions, feature = "gen_bindings"))]
+fn export_app_bindings(handlers: &tauri_specta::Builder<tauri::Wry>) {
+    export_bindings(handlers, repo_root().join("src/lib/bindings.ts"));
+
+    #[cfg(all(debug_assertions, internal_enabled))]
+    export_bindings(
+        &internal::specta_builder(),
+        repo_root().join("internal/frontend/bindings.ts"),
+    );
+}
+
+#[cfg(feature = "gen_bindings")]
+pub fn generate_bindings() {
+    export_app_bindings(&specta_builder());
+}
+
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new()
+        .error_handling(tauri_specta::ErrorHandlingMode::Result)
+        .dangerously_cast_bigints_to_number()
         .typ::<InternalState>()
         .typ::<OverlayTestState>()
         .typ::<RuntimeDependencyState>()
@@ -358,6 +376,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             download_model_preset,
             apply_settings,
             emit_state,
+            sync_commands::subscribe_state,
+            sync_commands::unsubscribe_state,
+            sync_commands::snapshot_state,
             update_state,
             start_overlay_test,
             update_overlay_test,
@@ -385,72 +406,78 @@ fn emit_state(
     return true;
 }
 
-// TODO: move this into a macro as well
 #[tauri::command]
 #[specta::specta]
 fn update_state(
     app: AppHandle,
     ws_manager: State<'_, WebsocketManager>,
-    state: tauri_svelte_synced_store::StateUpdate,
-    state_syncer: tauri::State<'_, tauri_svelte_synced_store::StateSyncer>,
-) -> bool {
-    tracing::info!("update_state: {:?}", state);
-
-    match state.name.as_str() {
+    mut state: StateUpdate,
+    state_syncer: State<'_, StateSyncer>,
+) -> Result<UpdateOutcome, SyncError> {
+    let settings = (state.name == "app_state").then(|| app.state::<SettingsRuntime>());
+    let _commit = settings
+        .as_ref()
+        .map(|runtime| runtime.commit.lock().unwrap());
+    let (outcome, response) = match state.name.as_str() {
         "internal_state" => {
-            let new_internal_state: InternalState = match serde_json::from_str(state.value.as_str())
-            {
-                Ok(res) => res,
-                Err(_) => {
-                    error!("failed to parse app state");
-                    return false;
-                }
-            };
-            state_syncer.update("internal_state", new_internal_state.clone(), true);
-
-            let response = WebsocketManager::to_ws_response(
-                "internal_state_update".to_owned(),
-                new_internal_state.clone(),
-            );
-
-            match serde_json::to_string(&response) {
-                Ok(msg) => <WebsocketManager as Clone>::clone(&ws_manager).broadcast(msg),
-                Err(err) => error!("error creating websocket response: {}", err),
-            };
+            let outcome = state_syncer.update_from_frontend(state)?;
+            let response = matches!(outcome, UpdateOutcome::Synced { .. }).then(|| {
+                WebsocketManager::to_ws_response(
+                    "internal_state_update".to_owned(),
+                    state_syncer.snapshot::<InternalState>("internal_state"),
+                )
+            });
+            (outcome, response)
         }
         "app_state" => {
-            let mut new_app_state: types::AppState =
-                match serde_json::from_str(state.value.as_str()) {
-                    Ok(res) => res,
-                    Err(_) => {
-                        error!("failed to parse app state");
-                        return false;
-                    }
-                };
+            let snapshot = state_syncer.sync_snapshot("app_state", None, None)?;
+            if state.base_revision != snapshot.revision {
+                return state_syncer.update_from_frontend(state);
+            }
 
-            let runtime = app.state::<SettingsRuntime>();
-            let _commit = runtime.commit.lock().unwrap();
-            let current = state_syncer.snapshot::<types::AppState>("app_state");
-            SettingsValues::from(&current).write_to(&mut new_app_state);
-            new_app_state.model_path = current.model_path;
-            state_syncer.update("app_state", new_app_state.clone(), true);
-
-            let response = WebsocketManager::to_ws_response(
-                "app_state_update".to_owned(),
-                new_app_state.clone(),
-            );
-
-            match serde_json::to_string(&response) {
-                Ok(msg) => <WebsocketManager as Clone>::clone(&ws_manager).broadcast(msg),
-                Err(err) => error!("error creating websocket response: {}", err),
+            let UpdatePayload::Full { value } = state.payload else {
+                return Err(SyncError::InvalidPatch(
+                    "app_state updates must include a full snapshot".into(),
+                ));
             };
+            let mut next: types::AppState = serde_json::from_value(value.clone())
+                .map_err(|error| SyncError::InvalidValue(error.to_string()))?;
+            let current: types::AppState = serde_json::from_value(snapshot.value)
+                .map_err(|error| SyncError::InvalidValue(error.to_string()))?;
+            SettingsValues::from(&current).write_to(&mut next);
+            next.model_path = current.model_path;
+
+            let canonical = serde_json::to_value(&next)
+                .map_err(|error| SyncError::SerializeFailed(error.to_string()))?;
+            let normalized = canonical != value;
+            state.payload = UpdatePayload::Full {
+                value: canonical.clone(),
+            };
+            let outcome = state_syncer.update_from_frontend(state)?;
+            let response = matches!(outcome, UpdateOutcome::Synced { .. })
+                .then(|| WebsocketManager::to_ws_response("app_state_update".to_owned(), next));
+            let outcome = match outcome {
+                UpdateOutcome::Synced { revision, .. } | UpdateOutcome::Unchanged { revision }
+                    if normalized =>
+                {
+                    UpdateOutcome::Synced {
+                        revision,
+                        canonical: Some(canonical),
+                    }
+                }
+                outcome => outcome,
+            };
+            (outcome, response)
         }
-        _ => {
-            tracing::warn!("unknown type");
-            return false;
+        _ => return Err(SyncError::UnknownKey(state.name)),
+    };
+    if let Some(response) = response {
+        match serde_json::to_string(&response) {
+            Ok(message) => WebsocketManager::clone(&ws_manager).broadcast(message),
+            Err(error) => error!("error creating websocket response: {error}"),
         }
     }
-    return true;
+    Ok(outcome)
 }
 
 #[tauri::command]
@@ -1042,11 +1069,29 @@ fn download_preset_file(preset: &types::ModelPreset) -> Result<String, anyhow::E
         "downloading model preset {} ({}/{})",
         preset.id, preset.repo, preset.filename
     );
-    let api = Api::new()?;
-    let repo = api.model(preset.repo.clone());
-    let filename = repo.get(&preset.filename)?;
+    let filename = get_model_file(&preset.repo, &preset.filename)?;
     debug!("downloaded to {:?}", filename);
     Ok(filename.to_string_lossy().into_owned())
+}
+
+fn get_model_file(repo_id: &str, filename: &str) -> anyhow::Result<std::path::PathBuf> {
+    let (owner, name) = repo_id
+        .split_once('/')
+        .ok_or_else(|| anyhow::anyhow!("invalid model repository {repo_id}"))?;
+    let client = HFClientSync::new()?;
+    let repo = client.model(owner, name);
+    match repo
+        .download_file()
+        .filename(filename)
+        .local_files_only(true)
+        .send()
+    {
+        Ok(path) => Ok(path),
+        Err(HFError::LocalEntryNotFound { .. }) => {
+            Ok(repo.download_file().filename(filename).send()?)
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn download_vad_model() -> Result<String, anyhow::Error> {
@@ -1054,9 +1099,7 @@ fn download_vad_model() -> Result<String, anyhow::Error> {
         "downloading VAD model {}/{}",
         VAD_MODEL_REPO, VAD_MODEL_FILENAME
     );
-    let api = Api::new()?;
-    let repo = api.model(VAD_MODEL_REPO.to_owned());
-    let filename = repo.get(VAD_MODEL_FILENAME)?;
+    let filename = get_model_file(VAD_MODEL_REPO, VAD_MODEL_FILENAME)?;
     debug!("downloaded VAD model to {:?}", filename);
     Ok(filename.to_string_lossy().into_owned())
 }
@@ -1206,7 +1249,11 @@ struct EmbedFile {
 
 impl warp::reply::Reply for EmbedFile {
     fn into_response(self) -> warp::reply::Response {
-        warp::reply::Response::new(self.data.into())
+        let body = match self.data {
+            std::borrow::Cow::Borrowed(bytes) => bytes.into(),
+            std::borrow::Cow::Owned(bytes) => bytes.into(),
+        };
+        warp::reply::Response::new(body)
     }
 }
 
@@ -1300,6 +1347,15 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_store::Builder::new().build())
+        .plugin(tauri_svelte_synced_store::plugin(StateSyncerConfig {
+            default_persist: true,
+            persist_keys: HashMap::from([
+                ("gate_telemetry".to_owned(), false),
+                ("audio_metrics".to_owned(), false),
+                ("overlay_test".to_owned(), false),
+            ]),
+            ..Default::default()
+        }))
         .plugin(inbound::init(inbound::Config {
             app: inbound::AppId::Scrybe,
             build: inbound_build,
@@ -1321,13 +1377,7 @@ pub fn run() {
 
     #[cfg(debug_assertions)]
     if binding_exports_enabled() {
-        export_bindings(&handlers, repo_root().join("src/lib/bindings.ts"));
-
-        #[cfg(internal_enabled)]
-        export_bindings(
-            &internal::specta_builder(),
-            repo_root().join("internal/frontend/bindings.ts"),
-        );
+        export_app_bindings(&handlers);
     }
 
     let app = builder
@@ -1350,18 +1400,7 @@ pub fn run() {
             info!("Current working dir {}", working_dir.display());
 
             info!("setting up state");
-            let state_syncer = StateSyncer::new(
-                StateSyncerConfig {
-                    default_persist: true,
-                    persist_keys: HashMap::from([
-                        ("gate_telemetry".to_owned(), false),
-                        ("audio_metrics".to_owned(), false),
-                        ("overlay_test".to_owned(), false),
-                    ]),
-                    ..Default::default()
-                },
-                app.handle().clone(),
-            );
+            let state_syncer = app.state::<StateSyncer>().inner().clone();
             state_syncer.set("gate_telemetry", GateTelemetryState::default());
             state_syncer.set("audio_metrics", AudioMetricsState::default());
             state_syncer.set("overlay_test", OverlayTestState::default());
@@ -1396,8 +1435,6 @@ pub fn run() {
             };
             state_syncer.update("internal_state", internal_state.clone(), true);
 
-            app.manage::<StateSyncer>(state_syncer.clone());
-
             info!("setting up websocket manager");
             let ws_manager = WebsocketManager::new(state_syncer.clone()).unwrap();
 
@@ -1406,7 +1443,7 @@ pub fn run() {
             let ws_manager_ref = ws_manager.clone();
 
             let _server_handle = tauri::async_runtime::spawn(async move {
-                let static_files = warp::path("app")
+                let static_files = warp::path!("app" / ..)
                     .and(warp::get())
                     .and(warp::path::tail())
                     .and_then(move |tail: warp::path::Tail| {
@@ -1440,20 +1477,21 @@ pub fn run() {
                     })
                     .boxed();
 
-                let ws_route = warp::path("ws")
-                    .and(warp::ws())
-                    .map(move |ws: warp::ws::Ws| {
-                        debug!("ws_handler");
-                        let ws_manager_ref = ws_manager_ref.clone();
-                        ws.on_upgrade(move |socket| {
-                            ws_manager_ref.clone().client_connection(socket)
-                        })
-                    });
+                let ws_route =
+                    warp::path!("ws" / ..)
+                        .and(warp::ws())
+                        .map(move |ws: warp::ws::Ws| {
+                            debug!("ws_handler");
+                            let ws_manager_ref = ws_manager_ref.clone();
+                            ws.on_upgrade(move |socket| {
+                                ws_manager_ref.clone().client_connection(socket)
+                            })
+                        });
 
                 let cors = warp::cors()
                     .allow_any_origin()
-                    .allow_methods(vec!["GET", "POST"])
-                    .allow_headers(vec!["Content-Type"]);
+                    .allow_methods([warp::http::Method::GET, warp::http::Method::POST])
+                    .allow_headers([warp::http::header::CONTENT_TYPE]);
 
                 let routes = static_files.or(ws_route).with(cors);
                 warp::serve(routes).run(([127, 0, 0, 1], 3030)).await;
@@ -1500,11 +1538,11 @@ pub fn run() {
 
             #[cfg(target_os = "windows")]
             {
-                use windows::Win32::Foundation::COLORREF;
+                use windows::Win32::Foundation::{COLORREF, HWND};
                 use windows::Win32::Graphics::Dwm::{
                     DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
                 };
-                let hwnd = _window.hwnd().unwrap();
+                let hwnd = HWND(_window.hwnd().unwrap().0);
                 unsafe {
                     let use_dark_mode: i32 = 1;
                     let _ = DwmSetWindowAttribute(

@@ -1,12 +1,12 @@
 <script lang="ts">
     import { onMount } from "svelte";
     import type {
-        AppState,
-        OverlayConfig,
-        OverlayTestState,
-        WebsocketRequest,
-        WebsocketResponse,
-        WhisperSegment,
+        AppState_Serialize as AppState,
+        OverlayConfig_Serialize as OverlayConfig,
+        OverlayTestState_Serialize as OverlayTestState,
+        WebsocketRequest_Serialize as WebsocketRequest,
+        WebsocketResponse_Serialize as WebsocketResponse,
+        WhisperSegment_Serialize as WhisperSegment,
     } from "$lib/bindings";
     import TextOverlay from "$lib/components/overlay/text-overlay.svelte";
     import CaptionSample from "$lib/components/overlay/caption-sample.svelte";

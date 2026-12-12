@@ -361,6 +361,7 @@
     "inbound_preview": "Предпросмотр",
     "inbound_none": "ничего",
     "inbound_sending": "Отправка отчёта…",
+    "inbound_cancel_sending": "Отменить отправку",
     "inbound_done": "Отчёт отправлен",
     "inbound_failed": "Не удалось отправить отчёт",
     "inbound_back": "Назад",

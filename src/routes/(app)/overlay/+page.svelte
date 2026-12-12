@@ -19,9 +19,9 @@
     import Move from "@lucide/svelte/icons/move";
     import Palette from "@lucide/svelte/icons/palette";
     import type {
-        OverlayConfig,
-        OverlayStyle,
-        OverlayLayout,
+        OverlayConfig_Serialize as OverlayConfig,
+        OverlayStyle_Serialize as OverlayStyle,
+        OverlayLayout_Serialize as OverlayLayout,
     } from "$lib/bindings";
     import { app_state } from "$lib/stores/state.svelte";
     import {

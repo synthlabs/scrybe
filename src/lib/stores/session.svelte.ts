@@ -1,5 +1,5 @@
 import { SvelteMap } from "svelte/reactivity";
-import type { WhisperSegment } from "$lib/bindings";
+import type { WhisperSegment_Serialize as WhisperSegment } from "$lib/bindings";
 
 class Session {
     segments_by_id = new SvelteMap<string, WhisperSegment>();

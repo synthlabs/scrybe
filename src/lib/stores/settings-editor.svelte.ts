@@ -6,7 +6,7 @@ import {
     type ModelSelection,
     type SettingsApplyPhase,
     type SettingsError,
-    type SettingsValues,
+    type SettingsValues_Serialize as SettingsValues,
 } from "$lib/bindings";
 import { DefaultAppState } from "$lib/defaults";
 import {

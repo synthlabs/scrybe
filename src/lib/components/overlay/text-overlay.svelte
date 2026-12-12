@@ -1,6 +1,9 @@
 <script lang="ts">
     import { onMount, tick } from "svelte";
-    import type { OverlayStyle, WhisperSegment } from "$lib/bindings";
+    import type {
+        OverlayStyle_Serialize as OverlayStyle,
+        WhisperSegment_Serialize as WhisperSegment,
+    } from "$lib/bindings";
     import {
         captionFont,
         captionOutline,

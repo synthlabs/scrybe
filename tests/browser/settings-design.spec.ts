@@ -399,10 +399,9 @@ test("Settings defaults, drafts, models, audio devices and recovery", async ({
             `document.querySelector('.settings-device-menu').textContent.includes('Computer Audio')`,
         ),
     );
-    await evaluate(
-        `Array.from(document.querySelectorAll('[role="option"]')).find(el => el.textContent.includes('System Default Computer Audio')).setAttribute('data-fixture-output','')`,
-    );
-    await click("[data-fixture-output]");
+    await app.page
+        .getByRole("option", { name: /^System Default Computer Audio/ })
+        .click();
     await until(
         async () =>
             (await editor("values.current_device.id")) === "default:output",
