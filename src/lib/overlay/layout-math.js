@@ -4,7 +4,7 @@
 /** @typedef {{ width: number, height: number }} OverlayViewport */
 /** @typedef {{ x: number, y: number, w: number, h: number }} OverlayBox */
 /** @typedef {{ align: OverlayAlign, font_size: number, text_color: string, stroke_color: string, stroke_width: number, background_color: string, background_opacity: number, border_radius: number, padding: OverlayPadding }} OverlayStyle */
-/** @typedef {import("../bindings").OverlayConfig} OverlayConfig */
+/** @typedef {import("../bindings").OverlayConfig_Serialize} OverlayConfig */
 
 export const MIN_BOX_WIDTH = 200;
 export const MIN_BOX_HEIGHT = 60;

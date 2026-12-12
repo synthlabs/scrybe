@@ -1,4 +1,4 @@
-/** @typedef {import('../bindings').OverlayStyle} OverlayStyle */
+/** @typedef {import('../bindings').OverlayStyle_Serialize} OverlayStyle */
 /** @type {Pick<OverlayStyle, 'text_color' | 'stroke_color' | 'stroke_width' | 'background_color' | 'background_opacity' | 'border_radius' | 'padding'>} */
 const classic = {
     text_color: "#ffffff",

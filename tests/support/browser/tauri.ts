@@ -66,7 +66,14 @@ export const tauriSources = {
                     return snapshot;
                 }
                 if(command === 'update_state'){
-                    window.fixtureStates.app_state.obj=JSON.parse(args.state.value); return true;
+                    const state = args.state;
+                    const store = window.fixtureStates.app_state;
+                    if (state.baseRevision !== (store.revision ?? 0))
+                        return {status:'stale',snapshot:{revision:store.revision ?? 0,value:JSON.parse(JSON.stringify(store.obj))}};
+                    if (state.payload.kind !== 'full') throw new Error('Expected a full fixture state update');
+                    store.obj = structuredClone(state.payload.value);
+                    store.revision = state.baseRevision + 1;
+                    return {status:'synced',revision:store.revision};
                 }
                 if(command === 'start_transcribe'){window.fixtureStates.internal_state.obj.transcribe_running=true;return null;}
                 if(command === 'stop_transcribe'){window.fixtureStates.internal_state.obj.transcribe_running=false;window.fixtureStates.internal_state.obj.transcribe_starting=false;return null;}
@@ -92,10 +99,15 @@ export const tauriSources = {
                 if (command === 'plugin:inbound|captured_errors') return [];
                 if (command === 'get_audio_devices' || command === 'get_audio_formats' || command === 'get_models' || command === 'list_model_presets') return [];
                 if (command === 'update_state') {
-                    const next = JSON.parse(args.state.value);
-                    window.applied = structuredClone(next); localStorage.setItem('fixture-applied', JSON.stringify(next));
-                    window.fixtureStates.app_state.obj = next;
-                    return true;
+                    const state = args.state;
+                    const store = window.fixtureStates.app_state;
+                    if (state.baseRevision !== (store.revision ?? 0))
+                        return {status:'stale',snapshot:{revision:store.revision ?? 0,value:JSON.parse(JSON.stringify(store.obj))}};
+                    if (state.payload.kind !== 'full') throw new Error('Expected a full fixture state update');
+                    store.obj = structuredClone(state.payload.value);
+                    store.revision = state.baseRevision + 1;
+                    window.applied = structuredClone(state.payload.value); localStorage.setItem('fixture-applied', JSON.stringify(window.applied));
+                    return {status:'synced',revision:store.revision};
                 }
                 if (command === 'start_overlay_test') {
                     const state = { id: 'test-' + Date.now(), config: args.config, text: args.text, started_at_ms: Date.now(), expires_at_ms: Date.now() + 60000, revision: 0 };
@@ -239,7 +251,14 @@ export const tauriSources = {
                     return snapshot;
                 }
                 if(command === 'update_state'){
-                    window.fixtureStates.app_state.obj=JSON.parse(args.state.value); return true;
+                    const state = args.state;
+                    const store = window.fixtureStates.app_state;
+                    if (state.baseRevision !== (store.revision ?? 0))
+                        return {status:'stale',snapshot:{revision:store.revision ?? 0,value:JSON.parse(JSON.stringify(store.obj))}};
+                    if (state.payload.kind !== 'full') throw new Error('Expected a full fixture state update');
+                    store.obj = structuredClone(state.payload.value);
+                    store.revision = state.baseRevision + 1;
+                    return {status:'synced',revision:store.revision};
                 }
                 if(command === 'start_transcribe'){
                     const state=window.fixtureStates.internal_state.obj;

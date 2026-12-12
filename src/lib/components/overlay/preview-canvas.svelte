@@ -1,6 +1,8 @@
 <script lang="ts">
     import { onMount } from "svelte";
-    import type { OverlayConfig } from "$lib/bindings";
+    import type {
+        OverlayConfig_Serialize as OverlayConfig,
+    } from "$lib/bindings";
     import CaptionSample from "./caption-sample.svelte";
     import { anchorFactors } from "$lib/overlay/placement.js";
     import { m as msgs } from "$lib/paraglide/messages";

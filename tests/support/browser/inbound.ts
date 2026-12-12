@@ -122,7 +122,12 @@ export async function inboundChecks(app: BrowserApp) {
             () => evaluate(`!!document.querySelector('[data-inbound-toast]')`),
             "Error toast missing",
         );
-        await click("[data-inbound-toast] button:last-child");
+        await app.page
+            .locator(
+                '[data-sonner-toast][data-removed="false"][data-visible="true"] [data-inbound-toast] button:last-child',
+            )
+            .first()
+            .click();
         await until(
             () => evaluate(`!!document.querySelector('[data-inbound-wizard]')`),
             "Report sheet missing",

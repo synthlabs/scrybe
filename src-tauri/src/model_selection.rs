@@ -16,7 +16,9 @@ pub(crate) fn collect_hardware_profile(accelerated_backend: bool) -> HardwarePro
     );
 
     HardwareProfile {
-        total_memory_gib: bytes_to_gib(system.total_memory()),
+        total_memory_gib: system
+            .ok()
+            .and_then(|system| bytes_to_gib(system.total_memory())),
         logical_cpus: std::thread::available_parallelism()
             .ok()
             .map(|threads| threads.get())

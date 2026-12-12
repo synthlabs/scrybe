@@ -18,7 +18,7 @@
         gate_telemetry,
     } from "$lib/stores/state.svelte";
     import type {
-        GateEvaluationTelemetryEntry,
+        GateEvaluationTelemetryEntry_Serialize as GateEvaluationTelemetryEntry,
         SegmentSuppressionReason,
     } from "$lib/bindings";
     import { m as msgs } from "$lib/paraglide/messages";
@@ -231,22 +231,23 @@
         app_state.sync();
     }
 
-    function format_ms(ms: number) {
+    function format_ms(ms: number | null) {
+        if (ms === null) return "-";
         return ms < 10 ? ms.toFixed(1) : ms.toFixed(0);
     }
 
-    function format_metric_ms(ms: number, empty = false) {
-        if (empty || !Number.isFinite(ms)) return "-";
+    function format_metric_ms(ms: number | null, empty = false) {
+        if (empty || ms === null || !Number.isFinite(ms)) return "-";
         return `${format_ms(ms)} ms`;
     }
 
-    function format_rms(value: number) {
-        if (!Number.isFinite(value) || value <= 0) return "0.000";
+    function format_rms(value: number | null) {
+        if (value === null || !Number.isFinite(value) || value <= 0) return "0.000";
         return value < 1 ? value.toFixed(3) : value.toFixed(2);
     }
 
-    function format_percent(value: number, empty = false) {
-        if (empty || !Number.isFinite(value)) return "-";
+    function format_percent(value: number | null, empty = false) {
+        if (empty || value === null || !Number.isFinite(value)) return "-";
         return `${Math.round(value * 100)}%`;
     }
 

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import type { AudioDeviceOption } from "$lib/bindings";
+import type {
+    AudioDeviceOption_Serialize as AudioDeviceOption,
+} from "$lib/bindings";
 import { test } from "vitest";
 import { groupAudioDevices, savedAudioDevice } from "$lib/audio-devices.ts";
 

@@ -13,7 +13,7 @@
     import { m as msgs } from "$lib/paraglide/messages";
     import { listen, type UnlistenFn } from "@tauri-apps/api/event";
     import type {
-        WhisperSegment,
+        WhisperSegment_Serialize as WhisperSegment,
         AudioCaptureFailure,
         SessionReset,
     } from "$lib/bindings";
@@ -145,7 +145,11 @@
     });
 </script>
 
-<Toaster position="bottom-right" />
+<Toaster
+    position="bottom-right"
+    offset={{ bottom: "4.5rem" }}
+    mobileOffset={{ bottom: "4.5rem" }}
+/>
 <ErrorHost />
 <RuntimeDependencyNotice />
 

@@ -21,12 +21,12 @@
     import LifeBuoy from "@lucide/svelte/icons/life-buoy";
     import {
         commands,
-        type AudioDeviceOption,
+        type AudioDeviceOption_Serialize as AudioDeviceOption,
         type AudioError,
         type ModelPreset,
         type SettingsErrorKind,
         type VadSensitivity,
-        type WhisperToggles,
+        type WhisperToggles_Serialize as WhisperToggles,
     } from "$lib/bindings";
     import { groupAudioDevices, savedAudioDevice } from "$lib/audio-devices";
     import { app_state } from "$lib/stores/state.svelte";

@@ -1,4 +1,7 @@
-import type { AudioDeviceOption, AudioSourceKind } from "./bindings";
+import type {
+    AudioDeviceOption_Serialize as AudioDeviceOption,
+    AudioSourceKind,
+} from "./bindings";
 
 export function groupAudioDevices(devices: AudioDeviceOption[]) {
     const kinds: (AudioSourceKind | null)[] = ["input", "output", null];

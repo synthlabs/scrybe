@@ -20,8 +20,8 @@ export function anchorFactors(anchor) {
 }
 
 /**
- * @param {import('../bindings').OverlayLayout} layout
- * @param {import('../bindings').OverlayCanvas} canvas
+ * @param {import('../bindings').OverlayLayout_Serialize} layout
+ * @param {import('../bindings').OverlayCanvas_Serialize} canvas
  */
 export function clampLayout(layout, canvas) {
     canvas = clampCanvas(canvas);
@@ -47,7 +47,7 @@ export function clampLayout(layout, canvas) {
 }
 
 /**
- * @param {import('../bindings').OverlayCanvas} canvas
+ * @param {import('../bindings').OverlayCanvas_Serialize} canvas
  * @param {import('../bindings').OverlayAnchor} anchor
  * @param {number} max_width
  */
@@ -67,12 +67,12 @@ export function snapLayout(canvas, anchor, max_width) {
     );
 }
 
-/** @param {import('../bindings').OverlayCanvas} canvas */
+/** @param {import('../bindings').OverlayCanvas_Serialize} canvas */
 export function defaultLayout(canvas) {
     return snapLayout(canvas, "bottom_center", Math.round(canvas.width * 0.6));
 }
 
-/** @param {import('../bindings').OverlayLayout} layout */
+/** @param {import('../bindings').OverlayLayout_Serialize} layout */
 export function placementStyle(layout) {
     const factors = anchorFactors(layout.anchor);
     return `left: ${layout.x}px; top: ${layout.y}px; transform: translate(${-factors.x * 100}%, ${-factors.y * 100}%);`;

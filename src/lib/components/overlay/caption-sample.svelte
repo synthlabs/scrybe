@@ -1,7 +1,7 @@
 <script lang="ts">
     import { onMount } from "svelte";
     import { MediaQuery } from "svelte/reactivity";
-    import type { OverlayStyle } from "$lib/bindings";
+    import type { OverlayStyle_Serialize as OverlayStyle } from "$lib/bindings";
     import TextOverlay from "./text-overlay.svelte";
     import { sampleFrame } from "$lib/overlay/sample.js";
 

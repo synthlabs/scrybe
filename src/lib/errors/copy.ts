@@ -28,6 +28,7 @@ export function reportCopy(): WizardCopy {
         notProvided: msgs.inbound_not_provided(),
         none: msgs.inbound_none(),
         sending: msgs.inbound_sending(),
+        cancelSending: msgs.inbound_cancel_sending(),
         done: msgs.inbound_done(),
         doneHelp: msgs.inbound_done_help(),
         failed: msgs.inbound_failed(),

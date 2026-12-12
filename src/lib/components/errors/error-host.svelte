@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { onMount, type ComponentType } from "svelte";
+    import { onMount } from "svelte";
     import { toast } from "svelte-sonner";
     import {
         connectErrorCapture,
@@ -45,8 +45,7 @@
             const toastId =
                 presented.get(notification.id) ??
                 `inbound-toast-${++presentationSequence}`;
-            // Sonner 0.3 types custom components as Svelte 4 constructors.
-            toast.custom(ErrorToast as unknown as ComponentType, {
+            toast.custom(ErrorToast, {
                 id: toastId,
                 duration: Infinity,
                 class: "right-0",

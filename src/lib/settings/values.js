@@ -1,4 +1,4 @@
-/** @typedef {import('../bindings').SettingsValues} Values */
+/** @typedef {import('../bindings').SettingsValues_Serialize} Values */
 
 /** @param {Values} state */
 export function settingsValues(state) {

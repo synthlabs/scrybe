@@ -47,11 +47,9 @@ function collectBindingsImports(source: string) {
 
     for (const match of source.matchAll(importPattern)) {
         for (const part of match[1].split(",")) {
-            const name = part
-                .trim()
-                .split(/\s+as\s+/)[0]
-                ?.trim();
-            if (name) imports.add(name);
+            const [name, alias = name] = part.trim().split(/\s+as\s+/);
+            if (name && (name === alias || name === alias + "_Serialize"))
+                imports.add(alias);
         }
     }
 

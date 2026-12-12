@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
         error: vi.fn(),
         dismiss: vi.fn(),
     },
-    logger: { info: vi.fn(), error: vi.fn() },
+    logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
 vi.mock("@tauri-apps/plugin-updater", () => ({ check: mocks.check }));

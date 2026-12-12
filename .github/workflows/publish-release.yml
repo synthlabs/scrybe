@@ -14,52 +14,53 @@ jobs:
         include:
           - platform: 'windows-latest'
             args: ''
-          - platform: 'macos-14'
+          - platform: 'macos-15'
             args: '--target universal-apple-darwin'
           - platform: 'ubuntu-latest'
             args: ''
 
     runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: 'recursive'
 
       - name: setup node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: latest
+          node-version: "26.15.0"
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         name: Install pnpm
         id: pnpm-install
         with:
-          version: 10.26.1
           run_install: true
 
       - name: install Rust stable
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.100.1"
 
       - name: Rust cache
-        uses: swatinem/rust-cache@v2
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
             ./src-tauri -> target
             ./rust/core -> target
       
       - name: Install MSVC dev tools (windows only)
-        uses: TheMrMilchmann/setup-msvc-dev@v3
+        uses: TheMrMilchmann/setup-msvc-dev@b01428496a7be6ea8716337c299ffccc9fadc0c8 # v4.1.1
         if: startsWith(matrix.platform, 'windows')
         with:
           arch: x64
 
       - name: Free Disk Space (Ubuntu)
-        uses: jlumbroso/free-disk-space@main
+        uses: lumbroso-commons/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
         if: startsWith(matrix.platform, 'ubuntu')
         with:
           # this might remove tools that are actually needed,
           # if set to "true" but frees about 6 GB
-          tool-cache: false
+          preinstalled-runtimes: false
           
           # all of these default to true, but feel free to set to
           # "false" if necessary for your workflow
@@ -71,7 +72,7 @@ jobs:
           swap-storage: true
 
       - name: Install gcloud SDK (macOS)
-        uses: google-github-actions/setup-gcloud@v2
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
 
       - name: install system dependencies (unix)
         if: "!startsWith(matrix.platform, 'windows')"
@@ -84,11 +85,11 @@ jobs:
         run: ./utils/scripts/install_deps.ps1 -CI
 
       - name: Install CUDA
-        uses: Jimver/cuda-toolkit@master
+        uses: Jimver/cuda-toolkit@b8bf9c6c28f8a92fbb04dcfcaee872e60c57462d # v0.2.36
         id: cuda-toolkit
         if: startsWith(matrix.platform, 'windows')
         with:
-          log-file-suffix: '${{matrix.os}}.txt'
+          log-file-suffix: '${{matrix.platform}}.txt'
 
       - name: Set short SHA
         id: short-sha
@@ -113,7 +114,7 @@ jobs:
           cat SUMRY.md | tail -n +3 >> $GITHUB_OUTPUT
           echo 'EOF' >> $GITHUB_OUTPUT
 
-      - uses: tauri-apps/tauri-action@v0
+      - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INBOUND_WEBHOOK_SCRYBE: ${{ secrets.INBOUND_WEBHOOK_SCRYBE }}
@@ -124,7 +125,7 @@ jobs:
           releaseName: 'Scrybe v${{ steps.tauri-version.outputs.VERSION }}-${{ steps.short-sha.outputs.SHORT_SHA }}'
           releaseBody: |
             ${{ steps.sumry.outputs.FILE }}
-          includeUpdaterJson: true
+          uploadUpdaterJson: true
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}

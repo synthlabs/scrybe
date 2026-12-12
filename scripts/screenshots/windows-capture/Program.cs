@@ -5,7 +5,7 @@ using Windows.Graphics.DirectX.Direct3D11;
 using Windows.Graphics.Imaging;
 using Windows.Storage;
 using Windows.Storage.Streams;
-using Windows.Foundation.Metadata;
+using ApiInformation = Windows.Foundation.Metadata.ApiInformation;
 
 internal static class Program
 {

@@ -5,7 +5,7 @@ use super::{
 use crate::devices::{AudioDevice, AudioDeviceOption, AudioSourceKind, DEFAULT_OUTPUT_ID};
 use anyhow::anyhow;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{Device, FromSample, Host, Sample, Stream, SupportedStreamConfig};
+use cpal::{Device, Host, Sample, Stream, SupportedStreamConfig};
 use std::{
     sync::{atomic::Ordering, Arc, Mutex},
     time::Instant,
@@ -149,7 +149,7 @@ impl CpalAudioManager {
         check_startup(&cancelled, deadline)?;
         debug!("stream config: {:?}", config);
 
-        let err_fn = move |err: cpal::StreamError| {
+        let err_fn = move |err: cpal::Error| {
             on_error(AudioError::new(
                 AudioErrorKind::StreamFailed,
                 err.to_string(),
@@ -161,9 +161,9 @@ impl CpalAudioManager {
 
         let stream = match config.sample_format() {
             cpal::SampleFormat::I8 => raw_device.build_input_stream(
-                &config.clone().into(),
+                config.clone().into(),
                 move |data, _: &_| {
-                    Self::write_input_data::<i8, i8>(
+                    Self::write_input_data::<i8>(
                         data,
                         buffer.clone(),
                         sample_rate,
@@ -175,9 +175,23 @@ impl CpalAudioManager {
                 None,
             )?,
             cpal::SampleFormat::I16 => raw_device.build_input_stream(
-                &config.clone().into(),
+                config.clone().into(),
                 move |data, _: &_| {
-                    Self::write_input_data::<i16, i16>(
+                    Self::write_input_data::<i16>(
+                        data,
+                        buffer.clone(),
+                        sample_rate,
+                        channels,
+                        &cancelled,
+                    )
+                },
+                err_fn,
+                None,
+            )?,
+            cpal::SampleFormat::I24 => raw_device.build_input_stream(
+                config.clone().into(),
+                move |data, _: &_| {
+                    Self::write_input_data::<cpal::I24>(
                         data,
                         buffer.clone(),
                         sample_rate,
@@ -189,9 +203,9 @@ impl CpalAudioManager {
                 None,
             )?,
             cpal::SampleFormat::I32 => raw_device.build_input_stream(
-                &config.clone().into(),
+                config.clone().into(),
                 move |data, _: &_| {
-                    Self::write_input_data::<i32, i32>(
+                    Self::write_input_data::<i32>(
                         data,
                         buffer.clone(),
                         sample_rate,
@@ -203,9 +217,9 @@ impl CpalAudioManager {
                 None,
             )?,
             cpal::SampleFormat::F32 => raw_device.build_input_stream(
-                &config.clone().into(),
+                config.clone().into(),
                 move |data, _: &_| {
-                    Self::write_input_data::<f32, f32>(
+                    Self::write_input_data::<f32>(
                         data,
                         buffer.clone(),
                         sample_rate,
@@ -237,16 +251,13 @@ impl CpalAudioManager {
         Ok(())
     }
 
-    fn write_input_data<T, U>(
+    fn write_input_data<T: Sample>(
         input: &[T],
         buffer: Arc<Mutex<Vec<f32>>>,
         sample_rate: u32,
         channels: u16,
         cancelled: &Cancellation,
-    ) where
-        T: Sample,
-        U: Sample + hound::Sample + FromSample<T>,
-    {
+    ) {
         if cancelled.load(Ordering::Acquire) {
             return;
         }
