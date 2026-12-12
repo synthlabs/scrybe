@@ -7,7 +7,7 @@
     import { Toaster } from "$lib/components/ui/sonner/index.ts";
     import { onMount, onDestroy } from "svelte";
     import { checkForAppUpdates } from "$utils/updater";
-    import { PUBLIC_UPDATE_INSTALL_MODE } from "$env/static/public";
+    import { PUBLIC_UPDATE_INSTALL_MODE } from "$app/env/public";
     import ErrorHost from "$lib/components/errors/error-host.svelte";
     import { updaterError } from "$lib/errors";
     import { m as msgs } from "$lib/paraglide/messages";
