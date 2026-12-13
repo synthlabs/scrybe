@@ -11,6 +11,9 @@ type NavFrame = {
     opacity: number;
     properties: string;
     durations: string;
+    barProperties: string;
+    barDurations: string;
+    sliding?: string;
 };
 type DetailsFrame = {
     height: number;
@@ -624,7 +627,11 @@ function homeChecks(app: BrowserApp) {
             await document.fonts.ready;
             await new Promise(requestAnimationFrame);
             const marker = document.querySelector('.nav-active-indicator');
-            await Promise.all(marker.getAnimations().map(animation => animation.finished.catch(() => {})));
+            const track = document.querySelector('.nav-active-indicator-track');
+            await Promise.all([
+                ...marker.getAnimations(),
+                ...(track ? track.getAnimations() : []),
+            ].map(animation => animation.finished.catch(() => {})));
             const links = [...document.querySelectorAll('[data-sidebar="content"] a[aria-current="page"]')];
             const link = links[0];
             return {
@@ -662,10 +669,14 @@ function homeChecks(app: BrowserApp) {
         for (const href of ["/overlay", "/settings", "/about", "/"] as const) {
             const frames = await evaluate<NavFrame[]>(`(async () => {
                 const marker = document.querySelector('.nav-active-indicator');
+                const track = document.querySelector('.nav-active-indicator-track');
                 const sample = () => {
                     const style = getComputedStyle(marker);
+                    const trackStyle = getComputedStyle(track);
                     return { top: marker.getBoundingClientRect().top, opacity: +style.opacity,
-                        properties: style.transitionProperty, durations: style.transitionDuration };
+                        properties: trackStyle.transitionProperty, durations: trackStyle.transitionDuration,
+                        barProperties: style.transitionProperty, barDurations: style.transitionDuration,
+                        sliding: track.dataset.sliding };
                 };
                 const frames = [sample()];
                 document.querySelector('a[href="${href}"]').click();
@@ -675,7 +686,7 @@ function homeChecks(app: BrowserApp) {
                     const frame = now => {
                         frames.push(sample());
                         if (location.pathname === '${href}') arrived ??= now;
-                        if (arrived && now - arrived > 250) return resolve();
+                        if (arrived && now - arrived > 320) return resolve();
                         if (now - started > 15000) return reject(new Error('Navigation timed out: ${href}'));
                         requestAnimationFrame(frame);
                     };
@@ -687,15 +698,11 @@ function homeChecks(app: BrowserApp) {
             await activeNav(href === "/about" ? null : href);
             const start = frames[0];
             const end = frames.at(-1)!;
-            const expected = reducedMotion
-                ? [0.00001, 0.00001, 0.00001]
-                : [0.08, 0.08, 0.15];
-            assert.equal(end.properties, "transform, height, opacity");
-            const durations = end.durations.split(",").map(parseFloat);
-            assert.deepEqual(
-                expected.map((_, index) => durations[index % durations.length]),
-                expected,
-            );
+            if (end.sliding === "true" && !reducedMotion) {
+                assert.equal(end.properties, "transform, height");
+                const durations = end.durations.split(",").map(parseFloat);
+                assert.deepEqual(durations, [0.2, 0.2]);
+            }
             for (const property of ["top", "opacity"] as const) {
                 if (Math.abs(start[property] - end[property]) < 0.01) continue;
                 const intermediate = frames.some(

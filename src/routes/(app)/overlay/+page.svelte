@@ -1,6 +1,5 @@
 <script lang="ts">
     import { onMount, untrack } from "svelte";
-    import { toast } from "svelte-sonner";
     import { Button } from "$lib/components/ui/button/index.ts";
     import { Input } from "$lib/components/ui/input/index.ts";
     import { Label } from "$lib/components/ui/label/index.ts";
@@ -15,7 +14,9 @@
     import PreviewFrame from "$lib/components/overlay/preview-frame.svelte";
     import OverlayCanvas from "$lib/components/overlay/overlay-canvas.svelte";
     import TextOverlay from "$lib/components/overlay/text-overlay.svelte";
+    import ApplyStatus from "$lib/components/console/apply-status.svelte";
     import { Panel } from "$lib/components/ui/panel/index.ts";
+    import { CheckTrace, IconMorph, IconMorphLayer } from "$utils/motion";
     import Move from "@lucide/svelte/icons/move";
     import Palette from "@lucide/svelte/icons/palette";
     import type {
@@ -48,7 +49,6 @@
     } from "$lib/overlay/presets.js";
     import { showActionError } from "$lib/home-errors";
     import Copy from "@lucide/svelte/icons/copy";
-    import Check from "@lucide/svelte/icons/check";
     import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
     import { m as msgs } from "$lib/paraglide/messages";
 
@@ -167,7 +167,6 @@
     async function apply() {
         try {
             await editor.apply();
-            toast.success(msgs.overlay_applied());
         } catch (error) {
             showActionError(
                 msgs.overlay_error_apply,
@@ -244,11 +243,17 @@
                     onclick={copyUrl}
                     aria-live="polite"
                 >
-                    {#if copied}<Check
-                            class="size-4"
-                        />{msgs.overlay_url_copied()}{:else}<Copy
-                            class="size-4"
-                        />{msgs.overlay_copy_url()}{/if}
+                    <IconMorph class="size-4">
+                        <IconMorphLayer active={copied} class="text-scrybe">
+                            <CheckTrace active={copied} class="size-4" />
+                        </IconMorphLayer>
+                        <IconMorphLayer active={!copied}>
+                            <Copy class="size-4" />
+                        </IconMorphLayer>
+                    </IconMorph>
+                    {copied
+                        ? msgs.overlay_url_copied()
+                        : msgs.overlay_copy_url()}
                 </Button>
                 <Button
                     variant="ghost"
@@ -667,11 +672,19 @@
                 >
             </Button>
             <div class="footer-commit-actions">
-                <span
-                    class="footer-status text-muted-foreground text-xs"
-                    role="status"
-                    >{editor.dirty ? msgs.overlay_unsaved() : ""}</span
-                >
+                <ApplyStatus
+                    class="footer-status"
+                    statusAttr="overlay"
+                    dirty={editor.dirty}
+                    busy={editor.busy}
+                    hasError={editor.lastResult === "error"}
+                    applySequence={editor.applySequence}
+                    result={editor.lastResult}
+                    dirtyLabel={msgs.overlay_unsaved()}
+                    workingLabel={msgs.overlay_applying()}
+                    appliedLabel={msgs.overlay_applied()}
+                    errorLabel={msgs.apply_status_error()}
+                />
                 <Button
                     id="overlay-discard"
                     variant="ghost"
@@ -681,7 +694,7 @@
                 >
                 <Button
                     id="overlay-apply"
-                    variant="secondary"
+                    variant="default"
                     size="sm"
                     disabled={disabled || editor.test_busy || !editor.dirty}
                     aria-busy={editor.busy}
@@ -894,7 +907,7 @@
         .footer-commit-actions {
             display: contents;
         }
-        .footer-status {
+        .footer-actions :global(.footer-status) {
             grid-row: 1;
         }
         .footer-actions :global(button) {

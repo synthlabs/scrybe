@@ -1,10 +1,12 @@
 <script lang="ts">
+    import { onDestroy } from "svelte";
     import { Button } from "$lib/components/ui/button/index.ts";
     import Plus from "@lucide/svelte/icons/plus";
     import Copy from "@lucide/svelte/icons/copy";
     import Eraser from "@lucide/svelte/icons/eraser";
     import PanelRightClose from "@lucide/svelte/icons/panel-right-close";
     import PanelRightOpen from "@lucide/svelte/icons/panel-right-open";
+    import { CheckTrace, IconMorph, IconMorphLayer } from "$utils/motion";
     import { toast } from "svelte-sonner";
     import { showHomeActionError } from "$lib/home-errors";
     import { m as msgs } from "$lib/paraglide/messages";
@@ -14,11 +16,23 @@
 
     let transcript_empty = $derived(session.segments.length === 0);
     let details_open = $derived(app_state.obj.home_right_rail.open);
+    let copied = $state(false);
+    let copy_timer: ReturnType<typeof setTimeout> | undefined;
+
+    onDestroy(() => {
+        clearTimeout(copy_timer);
+    });
+
     const copy = async () => {
         const text = flat_text(session.segments);
         if (!text) return;
         try {
             await navigator.clipboard.writeText(text);
+            copied = true;
+            clearTimeout(copy_timer);
+            copy_timer = setTimeout(() => {
+                copied = false;
+            }, 1800);
             toast.success(msgs.home_toolbar_copied());
         } catch (e) {
             showHomeActionError("copy", e);
@@ -46,7 +60,14 @@
         disabled={transcript_empty}
         class="text-muted-foreground hover:text-foreground px-2"
     >
-        <Copy class="size-4" />
+        <IconMorph class="size-4">
+            <IconMorphLayer active={copied} class="text-scrybe">
+                <CheckTrace active={copied} class="size-4" />
+            </IconMorphLayer>
+            <IconMorphLayer active={!copied}>
+                <Copy class="size-4" />
+            </IconMorphLayer>
+        </IconMorph>
         {msgs.home_toolbar_copy()}
     </Button>
     <Button

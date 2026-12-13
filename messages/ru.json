@@ -67,6 +67,7 @@
     "updater_downloading": "Загрузка обновления…",
     "updater_downloading_progress": "Загрузка обновления… {percent}%",
     "updater_installing": "Установка обновления…",
+    "updater_restarting_in": "Перезапуск через {seconds} с…",
     "updater_restarting": "Перезапуск…",
     "updater_install_failed": "Не удалось обновить: {error}",
     "overlay_heading": "Оверлей",
@@ -129,7 +130,7 @@
     "overlay_howto_step2": "Вставьте URL выше и подгоните размер под сцену.",
     "overlay_howto_step3": "Субтитры появятся, когда Scrybe слушает.",
     "overlay_server_running": "Сервер слушает порт 3030",
-    "about_intro": "Программа для генерации субтитров. Подходит для добавления субтитров к воспроизводимому аудио или интеграции с OBS для трансляций.",
+    "about_intro": "Локальная программа для субтитров в реальном времени для трансляций в OBS и звука на компьютере — полностью на устройстве с помощью whisper.cpp.",
     "about_discord_intro": "Присоединяйтесь к серверу Scrybe в Discord для помощи, обновлений и обсуждений.",
     "about_discord_link": "Discord",
     "header_status_listening": "Слушает",
@@ -404,5 +405,6 @@
     "home_error_start_timeout_recovery": "Проверьте источник звука в настройках и попробуйте запустить снова.",
     "home_error_previous_session_recovery": "Предыдущий сеанс ещё останавливается. Попробуйте запустить снова или перезапустите Scrybe, если это повторится.",
     "home_error_model_busy_recovery": "Модель распознавания ещё занята. Попробуйте запустить снова или перезапустите Scrybe, если это повторится.",
-    "settings_error_model_busy": "Распознавание ещё занято. Попробуйте снова или перезапустите Scrybe, если это повторится."
+    "settings_error_model_busy": "Распознавание ещё занято. Попробуйте снова или перезапустите Scrybe, если это повторится.",
+    "apply_status_error": "Не удалось применить"
 }

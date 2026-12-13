@@ -1,8 +1,9 @@
 <script lang="ts">
     import * as Sidebar from "$lib/components/ui/sidebar/index.ts";
     import { page } from "$app/state";
-    import { tick } from "svelte";
+    import { onDestroy, tick } from "svelte";
     import { isActiveNavPath } from "$lib/navigation";
+    import { ActiveIndicator } from "$utils/motion";
 
     const isActivePath = (current: string): boolean => {
         return isActiveNavPath(page.url.pathname, current);
@@ -19,30 +20,26 @@
         }[];
     } = $props();
 
-    let activeIndex = $derived(
-        items.findIndex((item) => isActivePath(item.url)),
+    let activeUrl = $derived(
+        items.find((item) => isActivePath(item.url))?.url ?? null,
     );
     let group: HTMLElement | null = $state(null);
-    let indicatorTop = $state(4);
-    let indicatorHeight = $state(32);
+    const indicator = new ActiveIndicator();
 
-    function measureIndicator() {
-        const active = group?.querySelector<HTMLElement>(
-            '[aria-current="page"]',
+    function findActiveLink(): HTMLElement | null {
+        return (
+            group?.querySelector<HTMLElement>('[aria-current="page"]') ?? null
         );
-        if (!active || !group) return;
-        indicatorTop =
-            active.getBoundingClientRect().top -
-            group.getBoundingClientRect().top;
-        indicatorHeight = active.offsetHeight;
     }
 
     $effect(() => {
-        activeIndex;
-        items;
+        const key = activeUrl;
+        void items;
         let cancelled = false;
         tick().then(() => {
-            if (!cancelled) measureIndicator();
+            if (!cancelled) {
+                indicator.sync(group, key, findActiveLink());
+            }
         });
         return () => {
             cancelled = true;
@@ -51,20 +48,39 @@
 
     $effect(() => {
         if (!group) return;
-        const observer = new ResizeObserver(measureIndicator);
-        observer.observe(group);
-        for (const item of group.querySelectorAll("a")) observer.observe(item);
+        const container = group;
+        const observer = new ResizeObserver(() => {
+            indicator.snap(container, activeUrl, findActiveLink());
+        });
+        observer.observe(container);
+        for (const item of container.querySelectorAll("a")) {
+            observer.observe(item);
+        }
         return () => observer.disconnect();
+    });
+
+    onDestroy(() => {
+        indicator.dispose();
     });
 </script>
 
 <Sidebar.Group bind:ref={group} class="relative p-1">
-    <span
-        class="nav-active-indicator"
-        data-visible={activeIndex >= 0}
-        style={`--active-top: ${indicatorTop}px; --active-height: ${indicatorHeight}px`}
+    <div
+        class="nav-active-indicator-track"
+        data-sidebar-active-indicator
+        data-state={indicator.visible ? "visible" : "hidden"}
+        data-sliding={indicator.sliding ? "true" : "false"}
+        style:transform={`translateY(${indicator.top}px)`}
+        style:height={`${indicator.height}px`}
         aria-hidden="true"
-    ></span>
+    >
+        <span
+            class="nav-active-indicator"
+            data-sidebar-active-indicator-bar
+            data-visible={indicator.visible ? "true" : "false"}
+            data-animate-presence={indicator.animatePresence ? "true" : "false"}
+        ></span>
+    </div>
     <Sidebar.Menu>
         {#each items as item (item.url)}
             {@const active = isActivePath(item.url)}
@@ -101,23 +117,48 @@
         width: calc(var(--sidebar-width) - 3.5rem - 1px);
     }
 
-    .nav-active-indicator {
+    .nav-active-indicator-track {
         position: absolute;
         top: 0;
         left: -0.25rem;
         width: 0.125rem;
-        height: var(--active-height);
         pointer-events: none;
-        background: var(--c-scrybe);
-        opacity: 0;
-        transform: translateY(var(--active-top));
+        will-change: transform;
+        transition: none;
+    }
+
+    .nav-active-indicator-track[data-sliding="true"] {
         transition:
-            transform var(--scrybe-duration-fast) linear,
-            height var(--scrybe-duration-fast) linear,
-            opacity var(--scrybe-duration-standard) linear;
+            transform var(--scrybe-duration-glide) var(--scrybe-ease-glide),
+            height var(--scrybe-duration-glide) var(--scrybe-ease-glide);
+    }
+
+    .nav-active-indicator {
+        display: block;
+        width: 100%;
+        height: 100%;
+        background: var(--c-scrybe);
+        transform-origin: center;
+        transform: scaleY(0.35);
+        opacity: 0;
+        transition: none;
+    }
+
+    .nav-active-indicator[data-animate-presence="true"] {
+        transition:
+            opacity var(--scrybe-duration-standard) ease-out,
+            transform var(--scrybe-duration-standard) ease-out;
     }
 
     .nav-active-indicator[data-visible="true"] {
+        transform: scaleY(1);
         opacity: 1;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .nav-active-indicator-track[data-sliding="true"],
+        .nav-active-indicator[data-animate-presence="true"] {
+            transition: none;
+        }
     }
 </style>

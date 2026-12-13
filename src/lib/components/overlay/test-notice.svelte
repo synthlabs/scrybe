@@ -5,6 +5,7 @@
         overlay_test,
     } from "$lib/stores/overlay-editor.svelte";
     import { Button } from "$lib/components/ui/button/index.ts";
+    import { MorphSlot } from "$utils/motion";
     import { showActionError } from "$lib/home-errors";
     import { m as msgs } from "$lib/paraglide/messages";
     let now = $state(Date.now());
@@ -15,6 +16,9 @@
     const active = $derived(
         overlay_test.obj.config !== null &&
             overlay_test.obj.expires_at_ms > now,
+    );
+    const remaining = $derived(
+        Math.max(0, Math.ceil((overlay_test.obj.expires_at_ms - now) / 1000)),
     );
     async function stop() {
         try {
@@ -30,21 +34,18 @@
     }
 </script>
 
-{#if active}
+<MorphSlot axis="y" open={active} class="shrink-0" inert={!active || undefined}>
     <div
-        class="border-border bg-card flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2 text-sm"
-        data-overlay-test-notice
+        class="border-border bg-card flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2 text-sm tabular-nums"
+        data-overlay-test-notice={active ? "" : undefined}
     >
-        <span
-            >{msgs.overlay_testing({
-                seconds: Math.max(
-                    0,
-                    Math.ceil((overlay_test.obj.expires_at_ms - now) / 1000),
-                ),
-            })}</span
-        >
-        <Button variant="ghost" size="sm" onclick={stop}
-            >{msgs.overlay_stop_test()}</Button
+        <span>{msgs.overlay_testing({ seconds: remaining })}</span>
+        <Button
+            variant="ghost"
+            size="sm"
+            tabindex={active ? 0 : -1}
+            disabled={!active}
+            onclick={stop}>{msgs.overlay_stop_test()}</Button
         >
     </div>
-{/if}
+</MorphSlot>

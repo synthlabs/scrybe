@@ -67,6 +67,7 @@
     "updater_downloading": "Downloading update…",
     "updater_downloading_progress": "Downloading update… {percent}%",
     "updater_installing": "Installing update…",
+    "updater_restarting_in": "Restarting in {seconds}s…",
     "updater_restarting": "Restarting…",
     "updater_install_failed": "Update failed: {error}",
     "overlay_heading": "Overlay",
@@ -129,7 +130,7 @@
     "overlay_howto_step2": "Paste the URL above and set the size to match your scene.",
     "overlay_howto_step3": "Captions appear when Scrybe is listening.",
     "overlay_server_running": "Server running on port 3030",
-    "about_intro": "A toy subtitle program useful for providing subtitles to currently playing audio, or for integrating with OBS to provide subtitles to your stream.",
+    "about_intro": "A local, real-time speech-to-text captioner built for OBS livestreams and desktop audio—100% on-device with whisper.cpp.",
     "about_discord_intro": "Join the Scrybe Discord server for help, updates, and discussion.",
     "about_discord_link": "Discord",
     "header_status_listening": "Listening",
@@ -404,5 +405,6 @@
     "home_error_start_timeout_recovery": "Check your audio source in Settings, then try Start again.",
     "home_error_previous_session_recovery": "The previous session is still stopping. Try Start again, or restart Scrybe if it continues.",
     "home_error_model_busy_recovery": "The transcription model is still busy. Try Start again, or restart Scrybe if it continues.",
-    "settings_error_model_busy": "Transcription is still busy. Try again, or restart Scrybe if it continues."
+    "settings_error_model_busy": "Transcription is still busy. Try again, or restart Scrybe if it continues.",
+    "apply_status_error": "Apply failed"
 }

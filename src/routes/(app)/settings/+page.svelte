@@ -13,8 +13,10 @@
     import * as Select from "$lib/components/ui/select/index.ts";
     import * as Collapsible from "$lib/components/ui/collapsible/index.ts";
     import Disclosure from "$lib/components/overlay/disclosure.svelte";
+    import ApplyStatus from "$lib/components/console/apply-status.svelte";
     import SegmentedControl from "$lib/components/console/segmented-control.svelte";
     import ToggleField from "$lib/components/settings/toggle-field.svelte";
+    import { CheckTrace, IconMorph, IconMorphLayer } from "$utils/motion";
     import { Panel } from "$lib/components/ui/panel/index.ts";
     import Mic from "@lucide/svelte/icons/mic";
     import Brain from "@lucide/svelte/icons/brain";
@@ -41,7 +43,6 @@
     import Search from "@lucide/svelte/icons/search";
     import X from "@lucide/svelte/icons/x";
     import Copy from "@lucide/svelte/icons/copy";
-    import Check from "@lucide/svelte/icons/check";
     import Folder from "@lucide/svelte/icons/folder";
     import ChevronDown from "@lucide/svelte/icons/chevron-down";
     import LoaderCircle from "@lucide/svelte/icons/loader-circle";
@@ -857,14 +858,25 @@
                                         size="sm"
                                         disabled={!displayed_path}
                                         onclick={copyPath}
-                                        >{#if copied}<Check
-                                                class="size-4"
-                                            />{:else}<Copy
-                                                class="size-4"
-                                            />{/if}{copied
-                                            ? msgs.settings_cache_copied()
-                                            : msgs.settings_cache_copy_aria()}</Button
                                     >
+                                        <IconMorph class="size-4">
+                                            <IconMorphLayer
+                                                active={copied}
+                                                class="text-scrybe"
+                                            >
+                                                <CheckTrace
+                                                    active={copied}
+                                                    class="size-4"
+                                                />
+                                            </IconMorphLayer>
+                                            <IconMorphLayer active={!copied}>
+                                                <Copy class="size-4" />
+                                            </IconMorphLayer>
+                                        </IconMorph>
+                                        {copied
+                                            ? msgs.settings_cache_copied()
+                                            : msgs.settings_cache_copy_aria()}
+                                    </Button>
                                 </div>
                                 <p
                                     class="bg-background border-border rounded-md border p-3 font-mono text-xs leading-5 break-all"
@@ -1055,21 +1067,23 @@
                     ></Button
                 >
                 <div class="footer-commit-actions">
-                    <span
-                        class="footer-status text-muted-foreground text-xs"
-                        role="status"
-                        data-settings-status
-                    >
-                        {editor.busy
-                            ? editor.phase === "downloading"
-                                ? msgs.settings_downloading()
-                                : editor.phase === "loading"
-                                  ? msgs.settings_loading_model()
-                                  : msgs.settings_applying()
-                            : editor.dirty
-                              ? msgs.settings_pending()
-                              : msgs.settings_saved()}
-                    </span>
+                    <ApplyStatus
+                        class="footer-status"
+                        statusAttr="settings"
+                        dirty={editor.dirty}
+                        busy={editor.busy}
+                        hasError={Boolean(editor.error)}
+                        applySequence={editor.applySequence}
+                        result={editor.lastResult}
+                        dirtyLabel={msgs.settings_pending()}
+                        workingLabel={editor.phase === "downloading"
+                            ? msgs.settings_downloading()
+                            : editor.phase === "loading"
+                              ? msgs.settings_loading_model()
+                              : msgs.settings_applying()}
+                        appliedLabel={msgs.settings_applied()}
+                        errorLabel={msgs.apply_status_error()}
+                    />
                     <Button
                         id="settings-discard"
                         variant="ghost"
@@ -1080,7 +1094,7 @@
                     >
                     <Button
                         id="settings-apply"
-                        variant="secondary"
+                        variant="default"
                         size="sm"
                         disabled={disabled ||
                             !editor.dirty ||
@@ -1129,7 +1143,7 @@
         .footer-commit-actions {
             display: contents;
         }
-        .footer-status {
+        .footer-actions :global(.footer-status) {
             grid-row: 1;
         }
         .footer-actions :global(button) {

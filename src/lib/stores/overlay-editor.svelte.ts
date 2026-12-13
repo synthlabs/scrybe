@@ -28,6 +28,8 @@ class OverlayEditor {
     busy = $state(false);
     test_busy = $state(false);
     test_error: unknown = $state(null);
+    applySequence = $state(0);
+    lastResult = $state<"idle" | "applied" | "error">("idle");
     private baseline = "";
     private revision = 0;
 
@@ -51,6 +53,7 @@ class OverlayEditor {
     edit(config: OverlayConfig) {
         if (this.busy || !app_state.ready) return;
         this.draft = copy(config);
+        this.lastResult = "idle";
         this.queueTestUpdate();
     }
 
@@ -173,11 +176,17 @@ class OverlayEditor {
             app_state.obj.overlay_config = config;
             this.draft = copy(config);
             this.baseline = configKey(config);
+            this.lastResult = "applied";
+            this.applySequence += 1;
             try {
                 await this.stopTest();
             } catch (error) {
                 this.test_error = error;
             }
+        } catch (error) {
+            this.lastResult = "error";
+            this.applySequence += 1;
+            throw error;
         } finally {
             this.busy = false;
         }
@@ -187,6 +196,7 @@ class OverlayEditor {
         if (this.busy) return;
         this.draft = copy(app_state.obj.overlay_config);
         this.baseline = configKey(this.draft);
+        this.lastResult = "idle";
         await this.stopTest();
     }
 }

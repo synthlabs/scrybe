@@ -93,6 +93,8 @@ export const commands = {
         ),
     stopOverlayTest: (id: string, options?: InvokeOptions) =>
         __TAURI_INVOKE<boolean>("stop_overlay_test", { id }, options),
+    relaunchAfterUpdate: (options?: InvokeOptions) =>
+        __TAURI_INVOKE<void>("relaunch_after_update", undefined, options),
 };
 
 /* Types */

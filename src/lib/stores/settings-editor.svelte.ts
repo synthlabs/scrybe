@@ -29,6 +29,8 @@ class SettingsEditor {
     phase: SettingsApplyPhase = $state("applying");
     error: SettingsError | null = $state(null);
     error_report: ErrorIncident | null = $state(null);
+    applySequence = $state(0);
+    lastResult = $state<"idle" | "applied" | "error">("idle");
     private baseline: SettingsValues | null = null;
 
     get values(): SettingsValues {
@@ -65,12 +67,14 @@ class SettingsEditor {
         this.draft = copy(values);
         this.error = null;
         this.error_report = null;
+        this.lastResult = "idle";
     }
     chooseModel(model: ModelSelection | null) {
         if (this.busy || !app_state.ready) return;
         this.model = copy(model);
         this.error = null;
         this.error_report = null;
+        this.lastResult = "idle";
     }
     reset() {
         this.edit(resetAdvanced(copy(this.values), DefaultAppState));
@@ -82,6 +86,7 @@ class SettingsEditor {
         this.model = null;
         this.error = null;
         this.error_report = null;
+        this.lastResult = "idle";
     }
     async apply() {
         if (!app_state.ready || this.busy || !this.dirty || this.requires_stop)
@@ -114,6 +119,8 @@ class SettingsEditor {
             this.draft = copy(result.data.values);
             this.baseline = copy(result.data.values);
             this.model = null;
+            this.lastResult = "applied";
+            this.applySequence += 1;
             return true;
         } catch (error) {
             this.error_report = captureInlineError(error, "settings.apply");
@@ -130,6 +137,8 @@ class SettingsEditor {
                                   ? error.message
                                   : String(error),
                       };
+            this.lastResult = "error";
+            this.applySequence += 1;
             return false;
         } finally {
             unlisten?.();

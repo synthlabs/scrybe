@@ -12,10 +12,11 @@
     import { updaterError } from "$lib/errors";
     import { m as msgs } from "$lib/paraglide/messages";
     import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-    import type {
-        WhisperSegment_Serialize as WhisperSegment,
-        AudioCaptureFailure,
-        SessionReset,
+    import {
+        commands,
+        type WhisperSegment_Serialize as WhisperSegment,
+        type AudioCaptureFailure,
+        type SessionReset,
     } from "$lib/bindings";
 
     import { showActionError } from "$lib/home-errors";
@@ -59,6 +60,7 @@
     let disposed = false;
     const failed_runs = new Set<string>();
     let unsub_segment: UnlistenFn | undefined;
+    let updateAbort: AbortController | undefined;
 
     onMount(async () => {
         unsub_reset = await listen<SessionReset>("session_reset", (event) =>
@@ -98,10 +100,15 @@
                 session.mark_started();
             },
         );
+        updateAbort = new AbortController();
         await checkForAppUpdates(
             "https://github.com/synthlabs/scrybe/releases/latest",
             {
+                signal: updateAbort.signal,
                 onError: updaterError,
+                relaunch: async () => {
+                    await commands.relaunchAfterUpdate();
+                },
                 updateAction:
                     PUBLIC_UPDATE_INSTALL_MODE === "package-manager"
                         ? {
@@ -120,6 +127,8 @@
                     downloadingProgress: (percent) =>
                         msgs.updater_downloading_progress({ percent }),
                     installing: msgs.updater_installing(),
+                    restartingIn: (seconds) =>
+                        msgs.updater_restarting_in({ seconds }),
                     restarting: msgs.updater_restarting(),
                     installFailed: (error) =>
                         msgs.updater_install_failed({ error }),
@@ -130,6 +139,7 @@
 
     onDestroy(() => {
         disposed = true;
+        updateAbort?.abort();
         unsub_audio?.();
         unsub_reset?.();
         unsub_segment?.();

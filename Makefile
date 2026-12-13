@@ -28,6 +28,10 @@ dev-internal: export ENABLE_INTERNAL := 1
 dev-internal: check-internal
 	$(TOKE) -v $(PNPM) tauri dev
 
+.PHONY: run-force-update
+run-force-update:
+	$(NODE) scripts/run-force-update.mjs --pnpm $(PNPM)
+
 build-internal: export ENABLE_INTERNAL := 1
 build-internal: check-internal
 

@@ -383,7 +383,33 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             start_overlay_test,
             update_overlay_test,
             stop_overlay_test,
+            relaunch_after_update,
         ])
+}
+
+const FORCE_UPDATE_FLAG: &str = "--force-update";
+
+fn has_force_update_flag<I, S>(args: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<std::ffi::OsStr>,
+{
+    args.into_iter()
+        .skip(1)
+        .any(|arg| arg.as_ref() == FORCE_UPDATE_FLAG)
+}
+
+fn strip_force_update_flag(args: &mut Vec<std::ffi::OsString>) {
+    args.retain(|arg| arg != FORCE_UPDATE_FLAG);
+}
+
+#[tauri::command]
+#[specta::specta]
+fn relaunch_after_update(app: tauri::AppHandle) {
+    let mut env = app.env();
+    strip_force_update_flag(&mut env.args_os);
+    app.cleanup_before_exit();
+    tauri::process::restart(&env);
 }
 
 #[tauri::command]
@@ -1388,9 +1414,17 @@ pub fn run() {
             }
 
             #[cfg(desktop)]
-            app.handle()
-                .plugin(tauri_plugin_updater::Builder::new().build())
-                .unwrap();
+            {
+                let force_update = has_force_update_flag(std::env::args_os());
+                let mut updater_builder = tauri_plugin_updater::Builder::new();
+                if force_update {
+                    info!(
+                        "Force-update flag enabled; latest release will always be treated as an update"
+                    );
+                    updater_builder = updater_builder.default_version_comparator(|_, _| true);
+                }
+                app.handle().plugin(updater_builder.build()).unwrap();
+            }
 
             // This is also required if you want to use events
             handlers.mount_events(app);
@@ -1664,5 +1698,26 @@ mod tests {
         assert!(!state.claim_transcription_run("second".to_owned()));
         assert!(state.is_transcription_run_active("first"));
         assert!(!state.is_transcription_run_active("second"));
+    }
+
+    #[test]
+    fn force_update_flag_is_detected_and_stripped_from_relaunch_args() {
+        assert!(!has_force_update_flag(["scrybe"]));
+        assert!(!has_force_update_flag(["--force-update"]));
+        assert!(has_force_update_flag(["scrybe", "--force-update"]));
+
+        let mut args = vec![
+            std::ffi::OsString::from("scrybe"),
+            std::ffi::OsString::from("--force-update"),
+            std::ffi::OsString::from("--other"),
+        ];
+        strip_force_update_flag(&mut args);
+        assert_eq!(
+            args,
+            vec![
+                std::ffi::OsString::from("scrybe"),
+                std::ffi::OsString::from("--other"),
+            ]
+        );
     }
 }

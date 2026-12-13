@@ -4,25 +4,38 @@
 
     let starting = $derived(internal_state.obj.transcribe_starting);
     let listening = $derived(internal_state.obj.transcribe_running);
+    let state = $derived(
+        listening ? "listening" : starting ? "starting" : "idle",
+    );
 </script>
 
 <div
     role="status"
+    data-status-pill={state}
     class="text-muted-foreground flex items-center gap-2 text-sm font-medium"
 >
     <span class="relative flex size-2 items-center justify-center">
-        {#if listening}
-            <span
-                class="bg-status-live/35 animate-scrybe-pulse absolute inline-flex size-2 rounded-full motion-reduce:animate-none"
-            ></span>
-            <span
-                class="bg-status-live relative inline-flex size-2 rounded-full"
-            ></span>
-        {:else}
-            <span
-                class="bg-status-idle relative inline-flex size-2 rounded-full"
-            ></span>
-        {/if}
+        <span
+            class={[
+                "absolute inline-flex size-2 rounded-full transition-opacity duration-(--scrybe-duration-standard) motion-reduce:animate-none",
+                listening
+                    ? "bg-status-live/35 animate-scrybe-pulse opacity-100"
+                    : starting
+                      ? "bg-status-warn/35 animate-scrybe-pulse opacity-100"
+                      : "opacity-0",
+            ]}
+            aria-hidden="true"
+        ></span>
+        <span
+            class={[
+                "relative inline-flex size-2 rounded-full transition-colors duration-(--scrybe-duration-standard)",
+                listening
+                    ? "bg-status-live"
+                    : starting
+                      ? "bg-status-warn"
+                      : "bg-status-idle",
+            ]}
+        ></span>
     </span>
     <span>
         {starting
