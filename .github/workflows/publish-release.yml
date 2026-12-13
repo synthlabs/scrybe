@@ -44,9 +44,7 @@ jobs:
       - name: Rust cache
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: |
-            ./src-tauri -> target
-            ./rust/core -> target
+          workspaces: ". -> target"
       
       - name: Install MSVC dev tools (windows only)
         uses: TheMrMilchmann/setup-msvc-dev@b01428496a7be6ea8716337c299ffccc9fadc0c8 # v4.1.1
@@ -71,7 +69,8 @@ jobs:
           docker-images: true
           swap-storage: true
 
-      - name: Install gcloud SDK (macOS)
+      - name: Install gcloud SDK (unix)
+        if: "!startsWith(matrix.platform, 'windows')"
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
 
       - name: install system dependencies (unix)
