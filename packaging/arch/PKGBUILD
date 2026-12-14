@@ -53,7 +53,16 @@ _tauri_smoke_timeout=15
 _tauri_smoke_env=('WEBKIT_DISABLE_COMPOSITING_MODE=1')
 
 build() {
-  cd "${TAURI_PACKAGING_SOURCE_DIR:?TAURI_PACKAGING_SOURCE_DIR must point to the Tauri checkout}"
+  cd "${TAURI_PACKAGING_SOURCE_DIR:?TAURI_PACKAGING_SOURCE_DIR must point to the Tauri checkout}" || return 1
+
+  local pnpm_spec pnpm_version
+  if ! pnpm_spec=$(node -p 'require("./package.json").packageManager'); then
+    return 1
+  fi
+  if [[ ! "${pnpm_spec}" =~ ^pnpm@[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo 'package.json must pin packageManager to an exact pnpm version (pnpm@x.y.z)' >&2
+    return 1
+  fi
 
   export CI=true
   export PUBLIC_UPDATE_INSTALL_MODE=package-manager
@@ -62,15 +71,22 @@ build() {
   export COREPACK_HOME="${srcdir}/corepack-home"
   export COREPACK_ENABLE_PROJECT_SPEC=0
   export CARGO_TARGET_DIR="${srcdir}/cargo-target"
-  export npm_config_store_dir="${srcdir}/pnpm-store"
+  export pnpm_config_store_dir="${srcdir}/pnpm-store"
 
-  mkdir -p "${corepack_bin}"
-  corepack install --global pnpm@10.26.1
-  corepack enable --install-directory "${corepack_bin}" pnpm
+  mkdir -p "${corepack_bin}" || return 1
+  corepack install --global "${pnpm_spec}" || return 1
+  corepack enable --install-directory "${corepack_bin}" pnpm || return 1
   export PATH="${corepack_bin}:${PATH}"
 
-  test "$(pnpm --version)" = '10.26.1'
-  pnpm install --frozen-lockfile
+  if ! pnpm_version=$(pnpm --version); then
+    echo "Could not run ${pnpm_spec} installed by Corepack" >&2
+    return 1
+  fi
+  if [[ "pnpm@${pnpm_version}" != "${pnpm_spec}" ]]; then
+    echo "Expected ${pnpm_spec}, found pnpm@${pnpm_version}" >&2
+    return 1
+  fi
+  pnpm install --frozen-lockfile || return 1
   pnpm tauri build --no-bundle
 }
 

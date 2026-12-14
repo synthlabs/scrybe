@@ -18,7 +18,7 @@ Currently most programs available to add subtitles to your own broadcasts requir
 ## Development setup
 
 1. **Initialize submodules.** Run `git submodule update --init --recursive` unless you cloned with `--recurse-submodules`.
-2. **Check dependencies.** Run `./utils/scripts/install_deps.sh` (macOS/Linux) or `./utils/scripts/install_deps.ps1` (Windows) to verify every tool the build needs; missing tools are printed with install hints. Pass `--ci` / `-CI` to install them automatically.
+2. **Check dependencies.** Install Node.js with npm, then run `./utils/scripts/install_deps.sh` (macOS/Linux) or `./utils/scripts/install_deps.ps1` (Windows). The scripts check the pnpm version pinned in `package.json` and print install hints for missing tools. Pass `--ci` / `-CI` to install missing tools automatically.
 3. **Build & run.** `pnpm install && pnpm tauri dev`.
 
 ### Make shortcuts

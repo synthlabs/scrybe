@@ -19,9 +19,11 @@ assert_not_contains() {
 }
 
 fixture="${test_dir}/checkout with spaces"
+fixture_pnpm_version=12.28.0
 mkdir -p "${fixture}/utils" "${fixture}/packaging/arch" "${test_dir}/bin"
 cp "${project_root}/Makefile" "${fixture}/Makefile"
 cp "${project_root}/packaging/arch/PKGBUILD" "${fixture}/packaging/arch/PKGBUILD"
+printf '{"packageManager":"pnpm@%s"}\n' "${fixture_pnpm_version}" >"${fixture}/package.json"
 ln -s "${project_root}/utils/packaging" "${fixture}/utils/packaging"
 printf 'ID=cachyos\nID_LIKE=arch\n' >"${test_dir}/os-release"
 
@@ -58,9 +60,12 @@ SH
 cat >"${test_dir}/bin/pnpm" <<'SH'
 #!/usr/bin/env bash
 if [[ "$1" == --version ]]; then
-  printf '10.26.1\n'
+  printf '%s\n' "${TEST_PNPM_VERSION:?}"
 else
   printf 'pnpm %s; mode=%s; internal=%s\n' "$*" "${PUBLIC_UPDATE_INSTALL_MODE:-}" "${ENABLE_INTERNAL:-}" >>"${TEST_LOG}"
+  if [[ "$1" == install ]]; then
+    printf 'pnpm store: %s\n' "${pnpm_config_store_dir:?}" >>"${TEST_LOG}"
+  fi
 fi
 SH
 chmod +x "${test_dir}/bin/"*
@@ -113,6 +118,39 @@ log="$(<"${TEST_LOG}")"
 assert_contains "${log}" "sudo ${artifact}"
 assert_not_contains "${log}" 'container '
 
+run_arch_build() (
+  export TAURI_PACKAGING_SOURCE_DIR="${fixture}"
+  export TEST_PNPM_VERSION="$1"
+  export ENABLE_INTERNAL=1
+  srcdir="${test_dir}/makepkg-source"
+  source "${fixture}/packaging/arch/PKGBUILD"
+  build
+)
+
+: >"${TEST_LOG}"
+run_arch_build "${fixture_pnpm_version}"
+log="$(<"${TEST_LOG}")"
+assert_contains "${log}" "corepack install --global pnpm@${fixture_pnpm_version}"
+assert_contains "${log}" 'pnpm install --frozen-lockfile; mode=package-manager; internal=1'
+assert_contains "${log}" "pnpm store: ${test_dir}/makepkg-source/pnpm-store"
+assert_contains "${log}" 'pnpm tauri build --no-bundle; mode=package-manager; internal=1'
+
+: >"${TEST_LOG}"
+if output="$(run_arch_build 10.26.1 2>&1)"; then
+  fail 'Arch build accepted a pnpm version that differs from the manifest'
+fi
+assert_contains "${output}" "Expected pnpm@${fixture_pnpm_version}, found pnpm@10.26.1"
+assert_not_contains "$(<"${TEST_LOG}")" 'pnpm install'
+assert_not_contains "$(<"${TEST_LOG}")" 'pnpm tauri build'
+
+: >"${TEST_LOG}"
+printf '{"packageManager":"pnpm@12"}\n' >"${fixture}/package.json"
+if output="$(run_arch_build "${fixture_pnpm_version}" 2>&1)"; then
+  fail 'Arch build accepted a non-exact pnpm pin'
+fi
+assert_contains "${output}" 'package.json must pin packageManager to an exact pnpm version'
+[[ ! -s "${TEST_LOG}" ]] || fail 'Arch build ran Corepack or pnpm with an invalid pin'
+
 (
   export TAURI_PACKAGING_SOURCE_DIR="${project_root}"
   export TAURI_PACKAGING_PKGVER=0.2.16
@@ -123,7 +161,6 @@ assert_not_contains "${log}" 'container '
   mkdir -p "${srcdir}/cargo-target/release"
   printf '#!/bin/sh\nexit 0\n' >"${srcdir}/cargo-target/release/scrybe"
   source "${project_root}/packaging/arch/PKGBUILD"
-  build
   package
   for path in "${_tauri_expected_files[@]}"; do
     [[ -f "${pkgdir}/${path}" ]] || fail "packaged file is missing: ${path}"
@@ -131,10 +168,6 @@ assert_not_contains "${log}" 'container '
   [[ -x "${pkgdir}/usr/bin/scrybe" ]] || fail 'packaged binary is not executable'
   cmp "${project_root}/packaging/arch/scrybe.desktop" "${pkgdir}/usr/share/applications/scrybe.desktop"
 )
-log="$(<"${TEST_LOG}")"
-assert_contains "${log}" 'corepack install --global pnpm@10.26.1'
-assert_contains "${log}" 'pnpm install --frozen-lockfile; mode=package-manager; internal=1'
-assert_contains "${log}" 'pnpm tauri build --no-bundle; mode=package-manager; internal=1'
 
 "${project_root}/utils/packaging/tauri/test.sh"
 echo 'Scrybe packaging integration tests passed'
