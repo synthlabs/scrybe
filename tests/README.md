@@ -56,7 +56,7 @@ Python plugins do not join the locked test environment.
 | `pnpm test:native`              | 12 Linux Tauri startup, Overlay, Settings, session, and motion cases                              |
 | `pnpm test:audio`               | 15 private Linux audio cases, including 21 lifecycle cycles                                       |
 | `pnpm test:inference`           | Nine explicit local-model transcription, cancellation, and hallucination cases                    |
-| `pnpm test:packaging:artifacts` | Built Windows CUDA imports, staged DLL dependencies, licenses, and NSIS hooks                     |
+| `pnpm test:packaging:artifacts` | Built Windows PE import check verifying static CPU binary has no CUDA/Whisper/external ASR DLLs  |
 
 Make aliases use the same names with colons replaced by hyphens. Unit and browser
 files run serially without retries. Vitest saves
@@ -178,12 +178,12 @@ incomplete startup cannot produce a passing result.
 For another native worktree, also supply its built `--native-binary`; native
 servers use that worktree's configured Tauri development URL.
 
-Built artifact checks require Windows, PowerShell, a CUDA-enabled Scrybe executable,
-staged CUDA DLLs, and generated NSIS hooks. They remain separate from mocked
-packaging and have not been executed on this Linux host:
+Built artifact checks inspect the Windows PE import table of the built Scrybe
+executable to confirm static CPU linking has no CUDA, Whisper, or external
+ONNX/sherpa-onnx DLL dependencies. They remain separate from mocked packaging:
 
 ```sh
-pnpm test:packaging:artifacts --binary target/release/scrybe.exe --staged-dir target/windows-cuda-redist/resources/cuda --hook target/windows-cuda-redist/cuda-redist-hooks.nsh
+pnpm test:packaging:artifacts --binary target/release/scrybe.exe
 ```
 
 ## Operations and explicit generation

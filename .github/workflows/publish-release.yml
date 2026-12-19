@@ -83,14 +83,6 @@ jobs:
         shell: pwsh
         run: ./utils/scripts/install_deps.ps1 -CI
 
-      - name: Install CUDA
-        uses: Jimver/cuda-toolkit@b8bf9c6c28f8a92fbb04dcfcaee872e60c57462d # v0.2.36
-        id: cuda-toolkit
-        if: startsWith(matrix.platform, 'windows')
-        with:
-          cuda: "13.2.0"
-          log-file-suffix: '${{matrix.platform}}.txt'
-
       - name: Set short SHA
         id: short-sha
         run: echo "SHORT_SHA=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
