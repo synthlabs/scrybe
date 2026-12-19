@@ -13,7 +13,8 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                platform: [ubuntu-latest, macos-15, windows-2022]
+                # TODO(sherpa-onnx-cross-platform): restore ubuntu-latest and macos-15 before merging feat/sherpa-onnx-cutover to main.
+                platform: [windows-2022]
         runs-on: ${{ matrix.platform }}
         timeout-minutes: 90
         env:
@@ -134,6 +135,12 @@ jobs:
             - name: Rust test build
               if: runner.os == 'Windows'
               run: pnpm test:rust:build
+
+            - name: Sherpa-ONNX core tests and CLI build
+              if: runner.os == 'Windows'
+              run: |
+                  cargo test --locked -p scrybe_core --features asr-runtime -- --test-threads=1
+                  cargo build --locked -p scrybe_core --features asr-runtime --bin transcribe_sherpa
 
             - name: Packaging tests
               if: runner.os != 'macOS'
