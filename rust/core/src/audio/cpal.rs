@@ -8,9 +8,73 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, Host, Sample, Stream, SupportedStreamConfig};
 use std::{
     sync::{atomic::Ordering, Arc, Mutex},
-    time::Instant,
+    time::{Duration, Instant},
 };
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
+
+const XRUN_LOG_INTERVAL: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StreamErrorAction {
+    Ignore,
+    LogXrun { suppressed: u64 },
+    LogDeviceChanged,
+    LogRealtimeDenied,
+    Fail,
+}
+
+#[derive(Default)]
+struct StreamErrorFilter {
+    last_xrun_log: Option<Instant>,
+    suppressed_xruns: u64,
+}
+
+impl StreamErrorFilter {
+    fn classify(&mut self, kind: cpal::ErrorKind, now: Instant) -> StreamErrorAction {
+        match kind {
+            cpal::ErrorKind::Xrun => match self.last_xrun_log {
+                Some(last) if now.saturating_duration_since(last) < XRUN_LOG_INTERVAL => {
+                    self.suppressed_xruns = self.suppressed_xruns.saturating_add(1);
+                    StreamErrorAction::Ignore
+                }
+                _ => {
+                    let suppressed = std::mem::take(&mut self.suppressed_xruns);
+                    self.last_xrun_log = Some(now);
+                    StreamErrorAction::LogXrun { suppressed }
+                }
+            },
+            cpal::ErrorKind::DeviceChanged => StreamErrorAction::LogDeviceChanged,
+            cpal::ErrorKind::RealtimeDenied => StreamErrorAction::LogRealtimeDenied,
+            _ => StreamErrorAction::Fail,
+        }
+    }
+}
+
+fn handle_stream_error(
+    filter: &mut StreamErrorFilter,
+    err: cpal::Error,
+    now: Instant,
+    on_error: &FailureHandler,
+) {
+    match filter.classify(err.kind(), now) {
+        StreamErrorAction::Ignore => {}
+        StreamErrorAction::LogXrun { suppressed } => {
+            debug!(suppressed, error = %err, "audio stream discontinuity/xrun");
+        }
+        StreamErrorAction::LogDeviceChanged => {
+            info!(error = %err, "audio stream route changed");
+        }
+        StreamErrorAction::LogRealtimeDenied => {
+            warn!(error = %err, "audio stream real-time priority denied");
+        }
+        StreamErrorAction::Fail => {
+            on_error(AudioError::new(
+                AudioErrorKind::StreamFailed,
+                err.to_string(),
+            ));
+        }
+    }
+}
 
 pub(super) fn capture_error(error: anyhow::Error) -> AudioError {
     error
@@ -149,11 +213,9 @@ impl CpalAudioManager {
         check_startup(&cancelled, deadline)?;
         debug!("stream config: {:?}", config);
 
+        let mut error_filter = StreamErrorFilter::default();
         let err_fn = move |err: cpal::Error| {
-            on_error(AudioError::new(
-                AudioErrorKind::StreamFailed,
-                err.to_string(),
-            ));
+            handle_stream_error(&mut error_filter, err, Instant::now(), &on_error);
         };
 
         let sample_rate = config.sample_rate();
@@ -316,5 +378,80 @@ mod tests {
             capture_error(anyhow!("native failure")).kind,
             AudioErrorKind::StreamFailed
         );
+    }
+
+    #[test]
+    fn xrun_logging_is_rate_limited_and_tracks_suppressed_count() {
+        let mut filter = StreamErrorFilter::default();
+        let t0 = Instant::now();
+
+        assert_eq!(
+            filter.classify(cpal::ErrorKind::Xrun, t0),
+            StreamErrorAction::LogXrun { suppressed: 0 }
+        );
+        assert_eq!(
+            filter.classify(cpal::ErrorKind::Xrun, t0 + Duration::from_secs(1)),
+            StreamErrorAction::Ignore
+        );
+        assert_eq!(
+            filter.classify(cpal::ErrorKind::Xrun, t0 + Duration::from_secs(4)),
+            StreamErrorAction::Ignore
+        );
+        assert_eq!(
+            filter.classify(cpal::ErrorKind::Xrun, t0 + XRUN_LOG_INTERVAL),
+            StreamErrorAction::LogXrun { suppressed: 2 }
+        );
+        assert_eq!(
+            filter.classify(
+                cpal::ErrorKind::Xrun,
+                t0 + XRUN_LOG_INTERVAL + XRUN_LOG_INTERVAL
+            ),
+            StreamErrorAction::LogXrun { suppressed: 0 }
+        );
+    }
+
+    #[test]
+    fn non_fatal_stream_notifications_do_not_trigger_failure_handler() {
+        let mut filter = StreamErrorFilter::default();
+        let failures = Arc::new(Mutex::new(Vec::new()));
+        let recorded = failures.clone();
+        let on_error: FailureHandler = Arc::new(move |err| recorded.lock().unwrap().push(err));
+        let now = Instant::now();
+
+        for kind in [
+            cpal::ErrorKind::Xrun,
+            cpal::ErrorKind::DeviceChanged,
+            cpal::ErrorKind::RealtimeDenied,
+        ] {
+            handle_stream_error(&mut filter, cpal::Error::new(kind), now, &on_error);
+        }
+
+        assert!(failures.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn fatal_stream_errors_invoke_failure_handler() {
+        let mut filter = StreamErrorFilter::default();
+        let failures = Arc::new(Mutex::new(Vec::new()));
+        let recorded = failures.clone();
+        let on_error: FailureHandler = Arc::new(move |err| recorded.lock().unwrap().push(err));
+        let now = Instant::now();
+
+        for kind in [
+            cpal::ErrorKind::DeviceNotAvailable,
+            cpal::ErrorKind::StreamInvalidated,
+            cpal::ErrorKind::BackendError,
+            cpal::ErrorKind::Other,
+        ] {
+            let err = cpal::Error::new(kind);
+            let expected = err.to_string();
+            handle_stream_error(&mut filter, err, now, &on_error);
+            let guard = failures.lock().unwrap();
+            let last = guard.last().expect("expected fatal error to be forwarded");
+            assert_eq!(last.kind, AudioErrorKind::StreamFailed);
+            assert_eq!(last.details, expected);
+        }
+
+        assert_eq!(failures.lock().unwrap().len(), 4);
     }
 }
