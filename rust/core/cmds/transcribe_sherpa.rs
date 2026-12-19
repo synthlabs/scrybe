@@ -156,7 +156,7 @@ fn run() -> Result<(), anyhow::Error> {
     let mut segment_counter = 0_u64;
     let mut segment_samples_fed = 0_usize;
     let mut total_samples_fed = 0_usize;
-    let mut last_segment_words: Vec<String> = Vec::new();
+    let mut last_segment_norm = String::new();
     let mut current_segment_text = String::new();
     let mut finalized_segments: Vec<String> = Vec::new();
 
@@ -179,15 +179,15 @@ fn run() -> Result<(), anyhow::Error> {
                 ttft_wall_ms = Some(total_compute_ms);
             }
 
-            let candidate_words = normalized_words(&step.text);
-            if !last_segment_words.is_empty()
-                && candidate_words != last_segment_words
-                && !is_word_prefix(&last_segment_words, &candidate_words)
+            let candidate_norm = normalize_transcript(&step.text);
+            if !last_segment_norm.is_empty()
+                && !candidate_norm.is_empty()
+                && !candidate_norm.starts_with(&last_segment_norm)
             {
                 backward_revisions += 1;
             }
-            if !candidate_words.is_empty() {
-                last_segment_words = candidate_words;
+            if !candidate_norm.is_empty() {
+                last_segment_norm = candidate_norm;
             }
             current_segment_text = step.text.clone();
 
@@ -223,7 +223,7 @@ fn run() -> Result<(), anyhow::Error> {
             }
             segment_counter += 1;
             segment_samples_fed = 0;
-            last_segment_words.clear();
+            last_segment_norm.clear();
             let next_segment = accumulator.rollover_now(format!("seg-{segment_counter}"));
             gate.reset_with_emitted(&next_segment);
             engine.reset_stream();
@@ -311,19 +311,4 @@ fn run() -> Result<(), anyhow::Error> {
             "streaming fixture did not meet expected thresholds"
         ))
     }
-}
-
-fn normalized_words(text: &str) -> Vec<String> {
-    normalize_transcript(text)
-        .split_whitespace()
-        .map(str::to_owned)
-        .collect()
-}
-
-fn is_word_prefix(previous: &[String], candidate: &[String]) -> bool {
-    candidate.len() >= previous.len()
-        && candidate
-            .iter()
-            .zip(previous.iter())
-            .all(|(next, prev)| next == prev)
 }
