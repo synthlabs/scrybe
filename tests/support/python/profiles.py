@@ -25,6 +25,7 @@ def native_profile(directory, model=None, state=None, root=ROOT):
     directory = Path(directory)
     initial = deepcopy(state if state is not None else fixture_data(root)["defaults"])
     if model is not None:
+        initial["model_source"] = {"kind": "custom"}
         initial["model_path"] = model_path(model)
     initial["sidebar_open"] = True
     store = directory / "data/com.scrybe.live/state.json"

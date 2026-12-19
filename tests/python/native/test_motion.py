@@ -9,7 +9,7 @@ from tests.support.python.server import ProbeServer
 pytestmark = pytest.mark.native
 
 @pytest.mark.parametrize("scope", ["overlay", "overlay-trace", "settings", "settings-preopen"])
-def test_native_motion(request, artifacts, native_binary, whisper_model, scope):
+def test_native_motion(request, artifacts, native_binary, asr_model, scope):
     repetitions = request.config.getoption("--motion-repetitions")
     root = request.config.getoption("--probe-root").resolve()
     locale = request.config.getoption("--motion-locale")
@@ -49,7 +49,7 @@ def test_native_motion(request, artifacts, native_binary, whisper_model, scope):
         (artifacts / "bootstrap.html").write_text(html)
         if 'id="motion-probe-bootstrap"' not in html:
             raise RuntimeError("Native probe bootstrap was not injected into the served page")
-        with NativeApp(artifacts / "profile", native_binary, whisper_model, root=root) as app:
+        with NativeApp(artifacts / "profile", native_binary, asr_model, root=root) as app:
             app.start()
             results = []
             for index, options in enumerate(cases):

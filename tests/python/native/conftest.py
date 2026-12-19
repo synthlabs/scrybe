@@ -24,8 +24,8 @@ def native_server(request, artifacts):
         yield server
 
 @pytest.fixture
-def native_app(request, artifacts, native_server, native_binary, whisper_model):
-    with NativeApp(artifacts, native_binary, whisper_model,
+def native_app(request, artifacts, native_server, native_binary, asr_model):
+    with NativeApp(artifacts, native_binary, asr_model,
                    root=request.config.getoption("--probe-root")) as app:
         yield app
 
@@ -35,9 +35,9 @@ def session_audio(artifacts):
         yield audio
 
 @pytest.fixture
-def session_harness(request, artifacts, native_server, native_binary, session_audio, whisper_model, app_fixtures):
+def session_harness(request, artifacts, native_server, native_binary, session_audio, asr_model, app_fixtures):
     from tests.support.python.session import SessionHarness
-    with SessionHarness(artifacts, native_binary, whisper_model,
+    with SessionHarness(artifacts, native_binary, asr_model,
                         app_fixtures["defaults"], session_audio,
                         root=request.config.getoption("--probe-root")) as harness:
         yield harness

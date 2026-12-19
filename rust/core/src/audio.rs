@@ -12,7 +12,7 @@ mod cpal;
 #[cfg(target_os = "linux")]
 mod pulse;
 
-pub const WHISPER_SAMPLE_RATE: u32 = 16_000;
+pub const ASR_SAMPLE_RATE: u32 = 16_000;
 pub const CAPTURE_START_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub fn avg_threshold(samples: &[f32]) -> f32 {

@@ -4,7 +4,7 @@ import pytest
 from tests.support.python.processes import save
 pytestmark = pytest.mark.native
 
-def test_settings_drafts_persistence_and_legacy_migration(native_app, whisper_model, artifacts):
+def test_settings_drafts_persistence_and_legacy_migration(native_app, asr_model, artifacts):
     app = native_app
     initial = app.initial
     initial["whisper_params"] = {"language": {"obsolete": True}, "toggles": {"translate": [True], "token_timestamps": True}}
@@ -25,6 +25,6 @@ def test_settings_drafts_persistence_and_legacy_migration(native_app, whisper_mo
     assert "whisper_params" not in state
     assert "advanced_settings" not in state
     assert state["overlay_config"]["style"] == initial["overlay_config"]["style"]
-    assert state["model_path"] == whisper_model
+    assert state["model_path"] == asr_model
     app.stop_app()
     save(artifacts / "result.json", {"passed": True})

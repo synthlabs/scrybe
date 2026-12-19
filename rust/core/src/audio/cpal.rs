@@ -1,6 +1,6 @@
 use super::{
     check_startup, mono_from_interleaved, resample_audio, AudioError, AudioErrorKind, Cancellation,
-    FailureHandler, WHISPER_SAMPLE_RATE,
+    FailureHandler, ASR_SAMPLE_RATE,
 };
 use crate::devices::{AudioDevice, AudioDeviceOption, AudioSourceKind, DEFAULT_OUTPUT_ID};
 use anyhow::anyhow;
@@ -331,7 +331,7 @@ impl CpalAudioManager {
 
         // Resample the stereo audio to the desired sample rate
         let mut resampled_audio: Vec<f32> =
-            resample_audio(&samples, sample_rate, WHISPER_SAMPLE_RATE, channels);
+            resample_audio(&samples, sample_rate, ASR_SAMPLE_RATE, channels);
 
         if channels > 1 {
             resampled_audio = mono_from_interleaved(&resampled_audio, channels);

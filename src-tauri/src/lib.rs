@@ -24,17 +24,20 @@ use std::{
 #[cfg(target_os = "macos")]
 use tauri::TitleBarStyle;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_store::StoreExt;
 use tauri_specta::collect_commands;
 use tauri_svelte_synced_store::commands as sync_commands;
 use tauri_svelte_synced_store::{
     StateSyncer, StateSyncerConfig, StateUpdate, SyncError, UpdateOutcome, UpdatePayload,
 };
-use tracing::{debug, error, info};
+use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 use warp::Filter;
 use ws::WebsocketManager;
 
 mod internal;
+mod models;
+use models::ModelStore;
 mod session;
 use session::{
     RunControl, SessionError, SessionErrorKind, SessionRequest, SessionReset, SessionRuntime,
@@ -53,6 +56,8 @@ type SharedAsrEngine = Arc<Mutex<Option<SherpaStreamingEngine>>>;
 pub(crate) enum AsrRuntimeStatus {
     #[default]
     Unconfigured,
+    Downloading,
+    Loading,
     Ready,
     Unavailable,
 }
@@ -63,6 +68,8 @@ pub(crate) struct AsrRuntimeState {
     pub status: AsrRuntimeStatus,
     pub provider: String,
     pub model_name: String,
+    pub model_version: String,
+    pub model_id: String,
     pub reason: String,
 }
 
@@ -72,15 +79,46 @@ impl AsrRuntimeState {
             status: AsrRuntimeStatus::Unconfigured,
             provider: String::new(),
             model_name: String::new(),
+            model_version: String::new(),
+            model_id: String::new(),
             reason: String::new(),
         }
     }
 
-    pub(crate) fn ready(provider: impl Into<String>, model_name: impl Into<String>) -> Self {
+    pub(crate) fn downloading() -> Self {
+        Self {
+            status: AsrRuntimeStatus::Downloading,
+            provider: String::new(),
+            model_name: String::new(),
+            model_version: String::new(),
+            model_id: String::new(),
+            reason: String::new(),
+        }
+    }
+
+    pub(crate) fn loading() -> Self {
+        Self {
+            status: AsrRuntimeStatus::Loading,
+            provider: String::new(),
+            model_name: String::new(),
+            model_version: String::new(),
+            model_id: String::new(),
+            reason: String::new(),
+        }
+    }
+
+    pub(crate) fn ready(
+        provider: impl Into<String>,
+        model_name: impl Into<String>,
+        model_version: impl Into<String>,
+        model_id: impl Into<String>,
+    ) -> Self {
         Self {
             status: AsrRuntimeStatus::Ready,
             provider: provider.into(),
             model_name: model_name.into(),
+            model_version: model_version.into(),
+            model_id: model_id.into(),
             reason: String::new(),
         }
     }
@@ -90,6 +128,8 @@ impl AsrRuntimeState {
             status: AsrRuntimeStatus::Unavailable,
             provider: String::new(),
             model_name: String::new(),
+            model_version: String::new(),
+            model_id: String::new(),
             reason: reason.into(),
         }
     }
@@ -237,7 +277,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<types::OverlayPadding>()
         .typ::<types::WebsocketRequest>()
         .typ::<types::WebsocketResponse>()
-        .typ::<types::ModelPreset>()
+        .typ::<types::ModelLanguage>()
+        .typ::<types::ModelSource>()
         .typ::<settings::SettingsApplyPhase>()
         .typ::<scrybe_core::asr::StreamingConfig>()
         .typ::<scrybe_core::asr::EndpointRules>()
@@ -255,7 +296,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             new_session,
             get_transcribe_running,
             get_audio_devices,
-            list_model_presets,
             apply_settings,
             emit_state,
             sync_commands::subscribe_state,
@@ -353,6 +393,7 @@ fn update_state(
             let current: types::AppState = serde_json::from_value(snapshot.value)
                 .map_err(|error| SyncError::InvalidValue(error.to_string()))?;
             SettingsValues::from(&current).write_to(&mut next);
+            next.model_source = current.model_source;
             next.model_path = current.model_path;
 
             let canonical = serde_json::to_value(&next)
@@ -396,12 +437,6 @@ async fn get_audio_devices() -> Result<Vec<AudioDeviceOption>, AudioError> {
         .map_err(|error| {
             AudioError::new(audio::AudioErrorKind::ServiceUnavailable, error.to_string())
         })?
-}
-
-#[tauri::command]
-#[specta::specta]
-fn list_model_presets() -> Vec<types::ModelPreset> {
-    types::model_presets()
 }
 
 #[tauri::command]
@@ -833,11 +868,8 @@ fn transcribe(
             if run.cancelled() {
                 break;
             }
-            let step_result = engine.accept_samples(
-                &new_samples,
-                audio::WHISPER_SAMPLE_RATE,
-                Some(&run.cancelled),
-            );
+            let step_result =
+                engine.accept_samples(&new_samples, audio::ASR_SAMPLE_RATE, Some(&run.cancelled));
             drop(engine_guard);
             if run.cancelled() {
                 break;
@@ -923,10 +955,29 @@ fn transcribe(
     }
 }
 
-fn setup_asr_engine(
+fn publish_asr_runtime(app: &AppHandle, syncer: &StateSyncer, runtime: AsrRuntimeState) {
+    let internal_ref = syncer.get::<InternalState>("internal_state");
+    {
+        let mut internal = internal_ref.lock().unwrap();
+        internal.asr_runtime = runtime;
+    }
+    drop(internal_ref);
+    let snapshot = syncer.snapshot::<InternalState>("internal_state");
+    syncer.update("internal_state", snapshot.clone(), true);
+    if let Some(ws) = app.try_state::<WebsocketManager>() {
+        let response =
+            WebsocketManager::to_ws_response("internal_state_update".to_owned(), snapshot);
+        if let Ok(message) = serde_json::to_string(&response) {
+            ws.inner().clone().broadcast(message);
+        }
+    }
+}
+
+fn setup_local_asr_engine(
     app: &AppHandle,
     model_path: &str,
     streaming_config: &StreamingConfig,
+    metadata: Option<(String, String, String)>,
 ) -> AsrRuntimeState {
     let manager_ref = app.state::<SharedAsrEngine>();
     if model_path.trim().is_empty() {
@@ -940,7 +991,7 @@ fn setup_asr_engine(
         *manager_ref.lock().unwrap() = None;
         info!(
             path = %model_path,
-            "configured model_path is not a sherpa-onnx directory (e.g. legacy .bin); marking unconfigured"
+            "configured model_path is not a sherpa-onnx directory; marking unconfigured"
         );
         return AsrRuntimeState::unconfigured();
     }
@@ -959,12 +1010,13 @@ fn setup_asr_engine(
         }
     };
 
-    let model_name = pack.name.clone();
+    let (model_id, model_name, model_version) =
+        metadata.unwrap_or_else(|| (String::new(), pack.name.clone(), String::new()));
     let provider = streaming_config.provider.clone();
     match SherpaStreamingEngine::new(pack, streaming_config.clone()) {
         Ok(engine) => {
             *manager_ref.lock().unwrap() = Some(engine);
-            AsrRuntimeState::ready(provider, model_name)
+            AsrRuntimeState::ready(provider, model_name, model_version, model_id)
         }
         Err(err) => {
             error!(
@@ -977,6 +1029,187 @@ fn setup_asr_engine(
             AsrRuntimeState::unavailable(err.to_string())
         }
     }
+}
+
+fn spawn_startup_model_sync(
+    app: AppHandle,
+    syncer: StateSyncer,
+    store: ModelStore,
+    language: types::ModelLanguage,
+    has_cached_engine: bool,
+) {
+    let generation = app.state::<SettingsRuntime>().current_generation();
+    tauri::async_runtime::spawn(async move {
+        let on_download_app = app.clone();
+        let on_download_syncer = syncer.clone();
+        let installed = match store
+            .ensure_latest_pack(language, move || {
+                if !has_cached_engine {
+                    let runtime = on_download_app.state::<SettingsRuntime>();
+                    if runtime.current_generation() == generation {
+                        publish_asr_runtime(
+                            &on_download_app,
+                            &on_download_syncer,
+                            AsrRuntimeState::downloading(),
+                        );
+                    }
+                }
+            })
+            .await
+        {
+            Ok(pack) => pack,
+            Err(err) => {
+                if has_cached_engine {
+                    warn!(
+                        language = %language.code(),
+                        "startup model update check failed; continuing with cached pack: {err}"
+                    );
+                } else {
+                    let runtime = app.state::<SettingsRuntime>();
+                    if runtime.current_generation() == generation {
+                        error!(
+                            target: inbound::capture::HANDLED_TARGET,
+                            "startup model download failed for {}: {}",
+                            language.code(),
+                            err
+                        );
+                        publish_asr_runtime(
+                            &app,
+                            &syncer,
+                            AsrRuntimeState::unavailable(err.to_string()),
+                        );
+                    }
+                }
+                return;
+            }
+        };
+
+        let commit_app = app.clone();
+        let commit_syncer = syncer.clone();
+        let commit_store = store.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            let runtime = commit_app.state::<SettingsRuntime>();
+            if runtime.current_generation() != generation {
+                return;
+            }
+            let installed_path = installed.path.to_string_lossy().into_owned();
+            let current_app_state = commit_syncer.snapshot::<types::AppState>("app_state");
+            if current_app_state.model_source != (types::ModelSource::Managed { language }) {
+                return;
+            }
+            if has_cached_engine && current_app_state.model_path == installed_path {
+                commit_store.prune_superseded_packs(language, &installed.dir_name);
+                return;
+            }
+            let internal = commit_syncer.snapshot::<InternalState>("internal_state");
+            if internal.transcribe_running || internal.transcribe_starting {
+                info!(
+                    pack_id = %installed.id,
+                    version = %installed.version,
+                    "downloaded newer transcription model while captions are active; deferring swap"
+                );
+                return;
+            }
+            let Ok(_operation) = runtime.operation.try_lock() else {
+                return;
+            };
+            if runtime.current_generation() != generation {
+                return;
+            }
+            let internal = commit_syncer.snapshot::<InternalState>("internal_state");
+            if internal.transcribe_running || internal.transcribe_starting {
+                return;
+            }
+
+            if !has_cached_engine {
+                publish_asr_runtime(&commit_app, &commit_syncer, AsrRuntimeState::loading());
+            }
+
+            let streaming_config = commit_syncer
+                .snapshot::<types::AppState>("app_state")
+                .transcription_settings;
+            let pack = match ModelPackSpec::detect(&installed.path) {
+                Ok(pack) => pack,
+                Err(err) => {
+                    if !has_cached_engine {
+                        publish_asr_runtime(
+                            &commit_app,
+                            &commit_syncer,
+                            AsrRuntimeState::unavailable(err.to_string()),
+                        );
+                    }
+                    return;
+                }
+            };
+            let provider = streaming_config.provider.clone();
+            let engine = match SherpaStreamingEngine::new(pack, streaming_config) {
+                Ok(engine) => engine,
+                Err(err) => {
+                    if !has_cached_engine {
+                        publish_asr_runtime(
+                            &commit_app,
+                            &commit_syncer,
+                            AsrRuntimeState::unavailable(err.to_string()),
+                        );
+                    }
+                    return;
+                }
+            };
+
+            let manager = commit_app.state::<SharedAsrEngine>();
+            let Ok(mut manager_guard) = manager.try_lock() else {
+                return;
+            };
+            let _commit = runtime.commit.lock().unwrap();
+            if runtime.current_generation() != generation {
+                return;
+            }
+            let internal = commit_syncer.snapshot::<InternalState>("internal_state");
+            if internal.transcribe_running || internal.transcribe_starting {
+                return;
+            }
+
+            let mut next = commit_syncer.snapshot::<types::AppState>("app_state");
+            next.model_source = types::ModelSource::Managed { language };
+            next.model_path = installed_path;
+            if let Ok(store_handle) = commit_app.store(StateSyncerConfig::default().filename) {
+                store_handle.set("app_state", serde_json::json!(next));
+                if let Err(err) = store_handle.save() {
+                    warn!("failed to persist startup model path: {err}");
+                }
+            }
+
+            let retired = manager_guard.replace(engine);
+            drop(manager_guard);
+            let keep_dir = installed.dir_name.clone();
+            if let Some(retired) = retired {
+                let prune_store = commit_store.clone();
+                let _ = std::thread::Builder::new()
+                    .name("scrybe-model-cleanup".into())
+                    .spawn(move || {
+                        drop(retired);
+                        prune_store.prune_superseded_packs(language, &keep_dir);
+                    });
+            } else {
+                commit_store.prune_superseded_packs(language, &keep_dir);
+            }
+
+            commit_syncer.update("app_state", next.clone(), true);
+            if let Some(ws) = commit_app.try_state::<WebsocketManager>() {
+                let response =
+                    WebsocketManager::to_ws_response("app_state_update".to_owned(), next);
+                if let Ok(message) = serde_json::to_string(&response) {
+                    ws.inner().clone().broadcast(message);
+                }
+            }
+            publish_asr_runtime(
+                &commit_app,
+                &commit_syncer,
+                AsrRuntimeState::ready(provider, installed.name, installed.version, installed.id),
+            );
+        })
+        .await;
+    });
 }
 
 struct EmbedFile {
@@ -1149,15 +1382,51 @@ pub fn run() {
             internal_state.name = app.package_info().name.to_string();
             internal_state.reset_runtime_only_state();
 
-            let asr_runtime = {
-                let app_state_ref = state_syncer.get::<types::AppState>("app_state");
-                let app_state_snapshot = app_state_ref.lock().unwrap().clone();
+            let models_root = app
+                .path()
+                .app_data_dir()
+                .expect("unable to resolve app data dir")
+                .join("models")
+                .join("transcription");
+            let model_store = ModelStore::new(models_root).expect("failed to initialize model store");
+            model_store.cleanup_staging();
+            app.manage(model_store.clone());
+
+            let (asr_runtime, startup_sync) = {
+                let app_state_snapshot = state_syncer.snapshot::<types::AppState>("app_state");
                 info!("setting up sherpa-onnx streaming engine");
-                setup_asr_engine(
-                    app.handle(),
-                    &app_state_snapshot.model_path,
-                    &app_state_snapshot.transcription_settings,
-                )
+                match app_state_snapshot.model_source {
+                    types::ModelSource::Custom => (
+                        setup_local_asr_engine(
+                            app.handle(),
+                            &app_state_snapshot.model_path,
+                            &app_state_snapshot.transcription_settings,
+                            None,
+                        ),
+                        None,
+                    ),
+                    types::ModelSource::Managed { language } => {
+                        if let Some(cached) = model_store.resolve_cached_pack(language) {
+                            let cached_path = cached.path.to_string_lossy().into_owned();
+                            let runtime = setup_local_asr_engine(
+                                app.handle(),
+                                &cached_path,
+                                &app_state_snapshot.transcription_settings,
+                                Some((cached.id.clone(), cached.name.clone(), cached.version.clone())),
+                            );
+                            let loaded = runtime.status == AsrRuntimeStatus::Ready;
+                            if loaded && app_state_snapshot.model_path != cached_path {
+                                let mut updated = app_state_snapshot.clone();
+                                updated.model_path = cached_path;
+                                state_syncer.update("app_state", updated, true);
+                            }
+                            model_store.prune_superseded_packs(language, &cached.dir_name);
+                            (runtime, Some((language, loaded)))
+                        } else {
+                            (AsrRuntimeState::downloading(), Some((language, false)))
+                        }
+                    }
+                }
             };
 
             internal_state.asr_runtime = asr_runtime;
@@ -1167,6 +1436,16 @@ pub fn run() {
             let ws_manager = WebsocketManager::new(state_syncer.clone()).unwrap();
 
             app.manage(ws_manager.clone());
+
+            if let Some((language, has_cached_engine)) = startup_sync {
+                spawn_startup_model_sync(
+                    app.handle().clone(),
+                    state_syncer.clone(),
+                    model_store,
+                    language,
+                    has_cached_engine,
+                );
+            }
 
             let ws_manager_ref = ws_manager.clone();
 

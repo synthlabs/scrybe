@@ -10,7 +10,6 @@ from tests.support.python.server import ProbeServer
 def pytest_addoption(parser):
     group = parser.getgroup("scrybe")
     group.addoption("--model", default=os.environ.get("SCRYBE_TEST_MODEL"))
-    group.addoption("--vad-model", default=os.environ.get("SCRYBE_TEST_VAD_MODEL"))
     group.addoption("--native-binary", type=Path, default=ROOT / "target/debug/scrybe")
     group.addoption("--audio-probe", type=Path, default=ROOT / "target/debug/audio_probe")
     group.addoption("--audio-backend", choices=["pipewire", "pulseaudio"], default="pipewire")
@@ -46,12 +45,8 @@ def app_fixtures(request):
     return fixture_data(request.config.getoption("--probe-root"))
 
 @pytest.fixture(scope="session")
-def whisper_model(request):
+def asr_model(request):
     return model_path(request.config.getoption("--model"))
-
-@pytest.fixture(scope="session")
-def vad_model(request):
-    return model_path(request.config.getoption("--vad-model"), "SCRYBE_TEST_VAD_MODEL")
 
 @pytest.fixture
 def probe_server(request, artifacts):

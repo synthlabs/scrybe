@@ -11,6 +11,10 @@
 
     let starting = $derived(session_actions.starting);
     let listening = $derived(internal_state.obj.transcribe_running);
+    let model_busy = $derived(
+        internal_state.obj.asr_runtime.status === "downloading" ||
+            internal_state.obj.asr_runtime.status === "loading",
+    );
     let busy = $derived(session_actions.pending !== null || starting);
 
     const toggle = () => {
@@ -24,7 +28,7 @@
     size="sm"
     onclick={toggle}
     disabled={session_actions.stopping ||
-        (!listening && !starting && settings_editor.busy)}
+        (!listening && !starting && (settings_editor.busy || model_busy))}
     aria-pressed={listening}
     aria-busy={busy}
     class="border-border text-muted-foreground hover:bg-accent hover:text-foreground min-w-29 bg-transparent shadow-none"

@@ -59,7 +59,10 @@ export async function inboundChecks(app: BrowserApp) {
             window.fixtureStates=await import('/src/lib/stores/state.svelte.ts');
             window.settingsModule=await import('/src/lib/stores/settings-editor.svelte.ts');
             if(window.applied) window.fixtureStates.app_state.obj=window.applied;
-            else window.fixtureStates.app_state.obj.model_path='/models/ggml-base-q8_0.bin';
+            else {
+                window.fixtureStates.app_state.obj.model_source={kind:'custom'};
+                window.fixtureStates.app_state.obj.model_path='/models/nemotron-160ms';
+            }
             for(const state of Object.values(window.fixtureStates)) state.ready=true;
         })()`);
         await delay(250);
