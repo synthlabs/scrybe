@@ -6,7 +6,7 @@
 
 <div class="container space-y-4 p-4">
     <div class="space-y-2">
-        <h3 class="text-lg font-medium" id="whisper">Scrybe</h3>
+        <h3 class="text-lg font-medium" id="about-scrybe">Scrybe</h3>
         <p class="text-muted-foreground text-sm">
             {msgs.about_intro()}
         </p>

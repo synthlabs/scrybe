@@ -19,7 +19,7 @@ export const tauriSources = {
                 if (command === 'plugin:inbound|preview_build') return {app_version:'test',app_commit:'fixture',build_time:'1'};
                 if (command === 'plugin:inbound|preview_log_tail') return {exists:true,byte_count:10,preview_text:'Fixture log',gzipped_size:20};
                 if (command === 'plugin:inbound|preview_config') return '{}';
-                if (command === 'get_audio_devices' || command === 'get_audio_formats' || command === 'get_models' || command === 'list_model_presets') return [];
+                if (command === 'get_audio_devices' || command === 'get_audio_formats' || command === 'get_models') return [];
                 return null;
             }
         };
@@ -45,19 +45,27 @@ export const tauriSources = {
                 if(command === 'plugin:updater|check') return null;
                 if(command === 'plugin:inbound|captured_errors') return [];
                 if(command === 'get_audio_devices') return window.fixtureDevices;
-                if(command === 'list_model_presets'){
-                    if(window.deferModels) await new Promise(resolve=>window.finishModels=resolve);
-                    return window.fixtureModels;
-                }
                 if(command === 'plugin:dialog|open') return window.fixtureFile ?? '/models/nemotron-160ms';
                 if(command === 'apply_settings'){
-                    window.sendFixtureEvent('settings_apply_progress','loading');
+                    const selection=args.request.model;
+                    window.sendFixtureEvent('settings_apply_progress', selection?.kind==='managed' ? 'downloading' : 'loading');
                     if(window.deferApply) await new Promise(resolve=>window.finishApply=resolve);
                     const current = window.fixtureStates.app_state.obj;
-                    const selection=args.request.model;
-                    const path=selection?.kind==='directory' ? selection.path : current.model_path;
-                    const snapshot={values:structuredClone(args.request.values),model_path:path};
-                    window.applied={...JSON.parse(JSON.stringify(current)),...snapshot.values,model_path:path};
+                    let model_source = JSON.parse(JSON.stringify(current.model_source));
+                    let path = current.model_path;
+                    if(selection?.kind==='managed'){
+                        model_source={kind:'managed',language:selection.language};
+                        path=selection.language==='ru' ? '/data/models/transcription/packs/ru/t-one-ru-ctc-2026-01' : '/data/models/transcription/packs/en/nemotron-en-0.6b-160ms-int8-2026-01';
+                        window.fixtureStates.internal_state.obj.asr_runtime = selection.language==='ru'
+                            ? {status:'ready',provider:'cpu',model_name:'T-One Russian CTC',model_version:'2026-01',model_id:'t-one-ru-ctc',reason:''}
+                            : {status:'ready',provider:'cpu',model_name:'Nemotron Speech Streaming 0.6B (160ms INT8)',model_version:'2026-01',model_id:'nemotron-en-0.6b-160ms-int8',reason:''};
+                    } else if(selection?.kind==='custom'){
+                        model_source={kind:'custom'};
+                        path=selection.path;
+                        window.fixtureStates.internal_state.obj.asr_runtime = {status:'ready',provider:'cpu',model_name:selection.path.split(/[\\\\/]/).at(-1) || 'custom',model_version:'',model_id:'',reason:''};
+                    }
+                    const snapshot={values:structuredClone(args.request.values),model_source,model_path:path};
+                    window.applied={...JSON.parse(JSON.stringify(current)),...snapshot.values,model_source,model_path:path};
                     window.fixtureStates.app_state.obj=structuredClone(window.applied);
                     localStorage.setItem('fixture-settings',JSON.stringify(window.applied));
                     return snapshot;
@@ -94,7 +102,7 @@ export const tauriSources = {
                 if (command === 'plugin:event|listen') return args.handler;
                 if (command === 'plugin:updater|check') return null;
                 if (command === 'plugin:inbound|captured_errors') return [];
-                if (command === 'get_audio_devices' || command === 'get_audio_formats' || command === 'get_models' || command === 'list_model_presets') return [];
+                if (command === 'get_audio_devices' || command === 'get_audio_formats' || command === 'get_models') return [];
                 if (command === 'update_state') {
                     const state = args.state;
                     const store = window.fixtureStates.app_state;
@@ -139,7 +147,7 @@ export const tauriSources = {
             unregisterCallback(id) { callbacks.delete(id); },
             async invoke(command, args) {
                 if (command === 'plugin:event|listen') return args.handler;
-                if (['plugin:inbound|captured_errors', 'get_audio_devices', 'get_audio_formats', 'get_models', 'list_model_presets'].includes(command)) return [];
+                if (['plugin:inbound|captured_errors', 'get_audio_devices', 'get_audio_formats', 'get_models'].includes(command)) return [];
                 return null;
             }
         };
@@ -180,7 +188,7 @@ export const tauriSources = {
                 }
                 if (command === 'plugin:updater|check') return null;
                 if (command === 'plugin:inbound|captured_errors') return [];
-                if (command === 'get_audio_devices' || command === 'list_model_presets') return [];
+                if (command === 'get_audio_devices') return [];
                 return null;
             }
         };
@@ -227,19 +235,27 @@ export const tauriSources = {
                     window.sendFixtureEvent('inbound://error-captured',{id:String(++window.nativeSequence),error:{kind:'error',message:args.message,target:'webview',timestamp:'1'}});
                 }
                 if(command === 'get_audio_devices') return window.fixtureDevices;
-                if(command === 'list_model_presets'){
-                    if(window.deferModels) await new Promise(resolve=>window.finishModels=resolve);
-                    return window.fixtureModels;
-                }
                 if(command === 'plugin:dialog|open') return window.fixtureFile ?? '/models/nemotron-160ms';
                 if(command === 'apply_settings'){
-                    window.sendFixtureEvent('settings_apply_progress','loading');
+                    const selection=args.request.model;
+                    window.sendFixtureEvent('settings_apply_progress', selection?.kind==='managed' ? 'downloading' : 'loading');
                     if(window.deferApply) await new Promise(resolve=>window.finishApply=resolve);
                     const current = window.fixtureStates.app_state.obj;
-                    const selection=args.request.model;
-                    const path=selection?.kind==='directory' ? selection.path : current.model_path;
-                    const snapshot={values:structuredClone(args.request.values),model_path:path};
-                    window.applied={...JSON.parse(JSON.stringify(current)),...snapshot.values,model_path:path};
+                    let model_source = JSON.parse(JSON.stringify(current.model_source));
+                    let path = current.model_path;
+                    if(selection?.kind==='managed'){
+                        model_source={kind:'managed',language:selection.language};
+                        path=selection.language==='ru' ? '/data/models/transcription/packs/ru/t-one-ru-ctc-2026-01' : '/data/models/transcription/packs/en/nemotron-en-0.6b-160ms-int8-2026-01';
+                        window.fixtureStates.internal_state.obj.asr_runtime = selection.language==='ru'
+                            ? {status:'ready',provider:'cpu',model_name:'T-One Russian CTC',model_version:'2026-01',model_id:'t-one-ru-ctc',reason:''}
+                            : {status:'ready',provider:'cpu',model_name:'Nemotron Speech Streaming 0.6B (160ms INT8)',model_version:'2026-01',model_id:'nemotron-en-0.6b-160ms-int8',reason:''};
+                    } else if(selection?.kind==='custom'){
+                        model_source={kind:'custom'};
+                        path=selection.path;
+                        window.fixtureStates.internal_state.obj.asr_runtime = {status:'ready',provider:'cpu',model_name:selection.path.split(/[\\\\/]/).at(-1) || 'custom',model_version:'',model_id:'',reason:''};
+                    }
+                    const snapshot={values:structuredClone(args.request.values),model_source,model_path:path};
+                    window.applied={...JSON.parse(JSON.stringify(current)),...snapshot.values,model_source,model_path:path};
                     window.fixtureStates.app_state.obj=structuredClone(window.applied);
                     localStorage.setItem('fixture-settings',JSON.stringify(window.applied));
                     return snapshot;

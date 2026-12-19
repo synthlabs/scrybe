@@ -23,8 +23,6 @@ export const commands = {
         typedError<AudioDeviceOption_Serialize[], AudioError>(
             __TAURI_INVOKE("get_audio_devices", undefined, options),
         ),
-    listModelPresets: (options?: InvokeOptions) =>
-        __TAURI_INVOKE<ModelPreset[]>("list_model_presets", undefined, options),
     applySettings: (
         request: SettingsRequest_Deserialize,
         options?: InvokeOptions,
@@ -97,19 +95,21 @@ export const commands = {
 export type AppState = AppState_Serialize | AppState_Deserialize;
 
 export type AppState_Deserialize = {
-    current_device?: AudioDevice_Deserialize;
-    audio_format?: AudioFormat_Deserialize;
-    model_path?: string;
-    audio_segment_size?: number;
-    sidebar_open?: boolean;
-    overlay_config?: OverlayConfig_Deserialize;
-    home_right_rail?: HomeRightRailSettings_Deserialize;
-    transcription_settings?: StreamingConfig_Deserialize;
+    current_device: AudioDevice_Deserialize;
+    audio_format: AudioFormat_Deserialize;
+    model_source: ModelSource;
+    model_path: string;
+    audio_segment_size: number;
+    sidebar_open: boolean;
+    overlay_config: OverlayConfig_Deserialize;
+    home_right_rail: HomeRightRailSettings_Deserialize;
+    transcription_settings: StreamingConfig_Deserialize;
 };
 
 export type AppState_Serialize = {
     current_device: AudioDevice_Serialize;
     audio_format: AudioFormat_Serialize;
+    model_source: ModelSource;
     model_path: string;
     audio_segment_size: number;
     sidebar_open: boolean;
@@ -125,6 +125,8 @@ export type AsrRuntimeState_Deserialize = {
     status?: AsrRuntimeStatus;
     provider?: string;
     model_name?: string;
+    model_version?: string;
+    model_id?: string;
     reason?: string;
 };
 
@@ -132,10 +134,13 @@ export type AsrRuntimeState_Serialize = {
     status: AsrRuntimeStatus;
     provider: string;
     model_name: string;
+    model_version: string;
+    model_id: string;
     reason: string;
 };
 
-export type AsrRuntimeStatus = "unconfigured" | "ready" | "unavailable";
+export type AsrRuntimeStatus =
+    "unconfigured" | "downloading" | "loading" | "ready" | "unavailable";
 
 export type AudioCaptureFailure = {
     run_id: string;
@@ -356,18 +361,14 @@ export type JsonValue =
     | JsonValue[]
     | { [key in string]: JsonValue };
 
-export type ModelPreset = {
-    id: string;
-    label: string;
-    description: string;
-    repo: string;
-    filename: string;
-    size_mb: number;
-    resource_rank: number;
-    auto_selectable: boolean;
-};
+export type ModelLanguage = "en" | "ru";
 
-export type ModelSelection = { kind: "directory"; path: string };
+export type ModelSelection =
+    | { kind: "managed"; language: ModelLanguage }
+    | { kind: "custom"; path: string };
+
+export type ModelSource =
+    { kind: "managed"; language: ModelLanguage } | { kind: "custom" };
 
 export type OverlayAnchor =
     | "top_left"
@@ -531,11 +532,13 @@ export type SettingsSnapshot =
 
 export type SettingsSnapshot_Deserialize = {
     values: SettingsValues_Deserialize;
+    model_source: ModelSource;
     model_path: string;
 };
 
 export type SettingsSnapshot_Serialize = {
     values: SettingsValues_Serialize;
+    model_source: ModelSource;
     model_path: string;
 };
 

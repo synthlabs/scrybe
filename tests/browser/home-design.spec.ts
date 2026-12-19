@@ -96,9 +96,6 @@ function homeChecks(app: BrowserApp) {
             "Empty",
             "DuplicateNormalizedText",
             "PendingDrasticChange",
-            "NoVoiceActivity",
-            "KnownHallucination",
-            "AmbiguousHallucination",
             null,
         ];
         const decisions = [
@@ -106,16 +103,13 @@ function homeChecks(app: BrowserApp) {
             "reason_empty",
             "reason_duplicate",
             "reason_drastic",
-            "reason_no_voice",
-            "reason_known_hallucination",
-            "reason_ambiguous_hallucination",
             "suppress",
         ];
         const entries = Array.from({ length: 14 }, (_, index) => ({
             sequence: index === 13 ? 9007199254740991 : index + 1,
             segment_id: `filtering-${index}`,
-            decision: index % 8 === 0 ? "Emit" : "Suppress",
-            suppression_reason: reasons[index % 8],
+            decision: index % 5 === 0 ? "Emit" : "Suppress",
+            suppression_reason: reasons[index % 5],
             candidate_words: index === 13 ? 123456789012345 : index,
             distance:
                 index % 2 === 0 ? null : index === 13 ? 123456789012345 : 3,
@@ -201,9 +195,20 @@ function homeChecks(app: BrowserApp) {
                 { buttons: 2, fieldButtons: 0, left: true, separate: true },
                 `${name}: one left header help button, separate from disclosure`,
             );
-            await evaluate(
-                `document.querySelector('#${id}').scrollIntoView({ block: 'center' })`,
+            await cdp("Input.dispatchMouseEvent", {
+                type: "mouseMoved",
+                x: 1,
+                y: 1,
+            });
+            assert.equal(
+                await evaluate(`!document.querySelector('[role="tooltip"]')`),
+                true,
+                `${name}: no tooltip open before hover`,
             );
+            await evaluate(`(async () => {
+                document.querySelector('#${id}').scrollIntoView({ block: 'center' });
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            })()`);
             const helpBounds = await evaluate(
                 `(() => { const r = document.querySelector('#${id}').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
             );
@@ -344,6 +349,11 @@ function homeChecks(app: BrowserApp) {
                 `${name}: Escape leaves Details open`,
             );
             await evaluate(`document.getElementById('${id}').blur()`);
+            await cdp("Input.dispatchMouseEvent", {
+                type: "mouseMoved",
+                x: 1,
+                y: 1,
+            });
         };
         const sectionHelp = [
             {
@@ -352,9 +362,6 @@ function homeChecks(app: BrowserApp) {
                 labels: [
                     messages.home_rail_inference,
                     messages.home_rail_rms,
-                    messages.home_rail_vad,
-                    messages.home_rail_vad_skip_rate,
-                    messages.home_rail_vad_speech_ratio,
                     messages.home_help_inference_deviation_label,
                     [
                         messages.home_rail_inference_p90,
@@ -365,9 +372,6 @@ function homeChecks(app: BrowserApp) {
                 descriptions: [
                     "inference",
                     "rms",
-                    "vad",
-                    "vad_skip_rate",
-                    "vad_speech_ratio",
                     "inference_deviation",
                     "inference_percentiles",
                 ].map((field) => messages[`home_help_${field}`]),
@@ -405,7 +409,7 @@ function homeChecks(app: BrowserApp) {
             await delay(250);
             for (const fixture of [
                 [],
-                ...entries.slice(0, 8).map((entry) => [entry]),
+                ...entries.slice(0, 5).map((entry) => [entry]),
                 entries,
             ] as const) {
                 await evaluate(
@@ -488,7 +492,7 @@ function homeChecks(app: BrowserApp) {
                         sequence: `#${entry.sequence}`,
                         decision:
                             messages[
-                                `home_rail_gate_${decisions[Number(entry.segment_id.split("-")[1]) % 8]}`
+                                `home_rail_gate_${decisions[Number(entry.segment_id.split("-")[1]) % 5]}`
                             ],
                         segment: entry.segment_id,
                         live: entry.decision === "Emit",
@@ -1059,7 +1063,7 @@ test("Home caption workflow, navigation, responsive Details and recovery", async
     await duration("#home-details", "transitionDuration", 0.15);
     await detailsTransitions("desktop-empty");
     await evaluate(`window.fixtureStates.app_state.obj.home_right_rail.audio_metrics = true; window.fixtureStates.app_state.obj.home_right_rail.gate = true;
-        Object.assign(window.fixtureStates.audio_metrics.obj, { inference_sample_count: 20, last_inference_ms: 123, input_rms: 0.12, inference_std_dev_ms: 20, inference_p90_ms: 160, inference_p95_ms: 180, inference_p99_ms: 200, vad_total_evaluations: 20, last_vad_ms: 4, vad_skip_rate: 0.2, vad_speech_ratio: 0.6 });
+        Object.assign(window.fixtureStates.audio_metrics.obj, { inference_sample_count: 20, last_inference_ms: 123, input_rms: 0.12, inference_std_dev_ms: 20, inference_p90_ms: 160, inference_p95_ms: 180, inference_p99_ms: 200 });
         window.fixtureStates.gate_telemetry.obj.entries = [{ sequence: 1, segment_id: 'fixture', candidate_words: 4, decision: 'Suppress', suppression_reason: 'PendingDrasticChange', distance: 3, evaluate_ms: 1.2 }];
         window.fixtureStates.internal_state.obj.transcribe_running = true;
         window.fixtureSession.add_segment({ id: 'sample', index: 0, items: [{ text: 'Welcome to the stream. These captions keep updating as you speak.', start_time: 0, end_time: 2000 }] });`);
@@ -1078,9 +1082,6 @@ test("Home caption workflow, navigation, responsive Details and recovery", async
             [
                 { label: "Inference", value: "123 ms" },
                 { label: "RMS", value: "0.120" },
-                { label: "VAD", value: "4.0 ms" },
-                { label: "VAD skips", value: "20%" },
-                { label: "Speech", value: "60%" },
             ],
             [
                 { label: "Dev", value: "20 ms" },
@@ -1089,7 +1090,7 @@ test("Home caption workflow, navigation, responsive Details and recovery", async
                 { label: "p99", value: "200 ms" },
             ],
         ],
-        "Audio preserves all nine values and their grouping",
+        "Audio preserves all six values and their grouping",
     );
     await detailsTransitions("desktop-populated");
     const gateGrowth = await evaluate(`(async () => {

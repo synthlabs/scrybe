@@ -279,16 +279,17 @@ test("Details modal cleanup across navigation, repeated resizing and keyboard in
         ["Escape", 27],
     ] as const) {
         if (key === "Escape") {
-            await app.page
-                .locator("#home-details [data-collapsible-trigger]")
-                .first()
-                .focus();
-            await until(
-                () =>
-                    evaluate(
-                        "document.querySelector('[role=tooltip]') === null",
-                    ),
-                "Focused help did not close before the modal Escape check",
+            assert.equal(
+                await evaluate("document.activeElement?.id"),
+                "home-details",
+                "Opening Details in narrow mode focuses the Sheet container",
+            );
+            assert.equal(
+                await evaluate(
+                    "document.querySelector('[role=tooltip]') === null",
+                ),
+                true,
+                "Opening Details in narrow mode does not auto-open help tooltip",
             );
         }
         for (const type of ["keyDown", "keyUp"] as const) {

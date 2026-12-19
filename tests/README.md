@@ -129,7 +129,7 @@ tests rebuild the default `target/debug/scrybe` with `session-test-hooks` first.
 ```sh
 cargo build --locked -p scrybe_core --bin audio_probe
 pnpm test:webkit
-pnpm test:native --model /absolute/path/to/whisper-model.bin
+pnpm test:native --model /absolute/path/to/sherpa-model-pack
 pnpm test:audio
 ```
 
@@ -144,25 +144,22 @@ Only a supplied `--capture-id` requests a three-second desktop capture; it saves
 no audio recording.
 
 Native tests create a fresh synthetic state file and private XDG directories for
-every run. They require an explicit Whisper model and never read the desktop app's
+every run. They require an explicit local sherpa-onnx model pack directory and never read the desktop app's
 state. Their environment sets `SCRYBE_TEST_SKIP_BINDING_EXPORT=1`; suppression
 requires both a debug build and `session-test-hooks`. Normal debug binding exports
 remain enabled. Both public and internal export calls use this guard.
 
-Inference fixtures and model downloads are explicit setup operations:
+Inference fixtures are explicit setup operations:
 
 ```sh
 pnpm setup:inference-fixtures --download-public
-pnpm setup:vad target/test-models/ggml-silero-v5.1.2.bin
-pnpm test:inference --model /absolute/path/to/whisper-model.bin --vad-model target/test-models/ggml-silero-v5.1.2.bin
+pnpm test:inference --model /absolute/path/to/sherpa-model-pack
 ```
 
 Fixture setup preserves the authored seeded waveforms and validates the public
-audio fixture's SHA-256. VAD setup resolves an official repository revision and
-records its download URL, revision, SHA-256, and size next to the model. Tests never
-download inputs or update goldens. An intentional golden refresh uses
-`pnpm setup:inference-fixtures --update-goldens --model /absolute/path/to/whisper-model.bin`.
-Model options also accept `SCRYBE_TEST_MODEL` and `SCRYBE_TEST_VAD_MODEL`.
+audio fixture's SHA-256. Tests never download inputs or update goldens. An intentional golden refresh uses
+`pnpm setup:inference-fixtures --update-goldens --model /absolute/path/to/sherpa-model-pack`.
+Model options also accept `SCRYBE_TEST_MODEL`.
 Hallucination cases retain the authored `SCRYBE_TEST_GPU`/`SCRYBE_TEST_FEATURES`
 options for an explicitly selected accelerated build.
 

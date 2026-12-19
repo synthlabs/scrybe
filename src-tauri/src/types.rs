@@ -1,8 +1,42 @@
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, specta::Type)]
-#[serde(default)]
+#[derive(
+    Debug, Default, serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, specta::Type,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelLanguage {
+    #[default]
+    En,
+    Ru,
+}
+
+impl ModelLanguage {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::En => "en",
+            Self::Ru => "ru",
+        }
+    }
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, specta::Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ModelSource {
+    Managed { language: ModelLanguage },
+    Custom,
+}
+
+impl Default for ModelSource {
+    fn default() -> Self {
+        Self::Managed {
+            language: ModelLanguage::En,
+        }
+    }
+}
+
+#[derive(Debug, serde::Serialize, Clone, specta::Type)]
 pub struct AppState {
     pub current_device: scrybe_core::devices::AudioDevice,
     pub audio_format: scrybe_core::devices::AudioFormat,
+    pub model_source: ModelSource,
     pub model_path: String,
     pub audio_segment_size: u64,
     pub sidebar_open: bool,
@@ -16,6 +50,7 @@ impl Default for AppState {
         Self {
             current_device: scrybe_core::devices::AudioDevice::default(),
             audio_format: scrybe_core::devices::AudioFormat::default(),
+            model_source: ModelSource::default(),
             model_path: Default::default(),
             audio_segment_size: 30,
             sidebar_open: true,
@@ -23,6 +58,69 @@ impl Default for AppState {
             home_right_rail: HomeRightRailSettings::default(),
             transcription_settings: scrybe_core::asr::StreamingConfig::default(),
         }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(default)]
+struct AppStateWire {
+    current_device: scrybe_core::devices::AudioDevice,
+    audio_format: scrybe_core::devices::AudioFormat,
+    model_source: Option<ModelSource>,
+    model_path: String,
+    audio_segment_size: u64,
+    sidebar_open: bool,
+    overlay_config: OverlayConfig,
+    home_right_rail: HomeRightRailSettings,
+    transcription_settings: scrybe_core::asr::StreamingConfig,
+}
+
+impl Default for AppStateWire {
+    fn default() -> Self {
+        let defaults = AppState::default();
+        Self {
+            current_device: defaults.current_device,
+            audio_format: defaults.audio_format,
+            model_source: None,
+            model_path: defaults.model_path,
+            audio_segment_size: defaults.audio_segment_size,
+            sidebar_open: defaults.sidebar_open,
+            overlay_config: defaults.overlay_config,
+            home_right_rail: defaults.home_right_rail,
+            transcription_settings: defaults.transcription_settings,
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for AppState {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let wire = AppStateWire::deserialize(deserializer)?;
+        let (model_source, model_path) = match wire.model_source {
+            Some(source) => (source, wire.model_path),
+            None => {
+                let trimmed = wire.model_path.trim();
+                let is_legacy_bin = trimmed.to_ascii_lowercase().ends_with(".bin");
+                if trimmed.is_empty() || is_legacy_bin {
+                    (ModelSource::default(), String::new())
+                } else {
+                    (ModelSource::Custom, wire.model_path)
+                }
+            }
+        };
+        Ok(Self {
+            current_device: wire.current_device,
+            audio_format: wire.audio_format,
+            model_source,
+            model_path,
+            audio_segment_size: wire.audio_segment_size,
+            sidebar_open: wire.sidebar_open,
+            overlay_config: wire.overlay_config,
+            home_right_rail: wire.home_right_rail,
+            transcription_settings: wire.transcription_settings,
+        })
     }
 }
 
@@ -665,23 +763,59 @@ mod ui_settings_tests {
 
         assert!(!state.sidebar_open);
     }
-}
 
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, specta::Type)]
-pub struct ModelPreset {
-    pub id: String,
-    pub label: String,
-    pub description: String,
-    pub repo: String,
-    pub filename: String,
-    pub size_mb: u16,
-    pub resource_rank: u8,
-    pub auto_selectable: bool,
-}
+    #[test]
+    fn fresh_and_legacy_bin_states_default_to_managed_english() {
+        let fresh: AppState = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(
+            fresh.model_source,
+            ModelSource::Managed {
+                language: ModelLanguage::En
+            }
+        );
+        assert_eq!(fresh.model_path, "");
 
-pub fn model_presets() -> Vec<ModelPreset> {
-    // Hosted ONNX model-pack presets will be added in a follow-up PR.
-    Vec::new()
+        let legacy_bin: AppState = serde_json::from_value(json!({
+            "model_path": "/models/ggml-small-q8_0.bin"
+        }))
+        .unwrap();
+        assert_eq!(
+            legacy_bin.model_source,
+            ModelSource::Managed {
+                language: ModelLanguage::En
+            }
+        );
+        assert_eq!(legacy_bin.model_path, "");
+    }
+
+    #[test]
+    fn existing_directory_without_model_source_migrates_to_custom() {
+        let state: AppState = serde_json::from_value(json!({
+            "model_path": "/models/nemotron-160ms"
+        }))
+        .unwrap();
+        assert_eq!(state.model_source, ModelSource::Custom);
+        assert_eq!(state.model_path, "/models/nemotron-160ms");
+    }
+
+    #[test]
+    fn explicit_model_source_roundtrips() {
+        let state: AppState = serde_json::from_value(json!({
+            "model_source": { "kind": "managed", "language": "ru" },
+            "model_path": "/data/models/transcription/packs/ru/t-one"
+        }))
+        .unwrap();
+        assert_eq!(
+            state.model_source,
+            ModelSource::Managed {
+                language: ModelLanguage::Ru
+            }
+        );
+        assert_eq!(
+            state.model_path,
+            "/data/models/transcription/packs/ru/t-one"
+        );
+    }
 }
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize, Clone, specta::Type)]

@@ -61,7 +61,18 @@ async function settingsChecks(app: BrowserApp) {
             window.fixtureStates=await import('/src/lib/stores/state.svelte.ts');
             window.settingsModule=await import('/src/lib/stores/settings-editor.svelte.ts');
             if(window.applied) window.fixtureStates.app_state.obj=window.applied;
-            else window.fixtureStates.app_state.obj.model_path='/models/nemotron-160ms';
+            else {
+                window.fixtureStates.app_state.obj.model_source={kind:'managed',language:'en'};
+                window.fixtureStates.app_state.obj.model_path='/data/models/transcription/packs/en/nemotron-en-0.6b-160ms-int8-2026-01';
+            }
+            window.fixtureStates.internal_state.obj.asr_runtime={
+                status:'ready',
+                provider:'cpu',
+                model_name:'Nemotron Speech Streaming 0.6B (160ms INT8)',
+                model_version:'2026-01',
+                model_id:'nemotron-en-0.6b-160ms-int8',
+                reason:''
+            };
             for(const state of Object.values(window.fixtureStates)) state.ready=true;
         })()`);
         await delay(250);
@@ -227,10 +238,46 @@ test("Settings defaults, drafts, models, audio devices and recovery", async ({
         `window.fixtureStates.internal_state.obj.transcribe_running=false`,
     );
     await clickControl("#settings-discard");
+    // Managed English is active by default: model name & version show, folder picker & path box stay hidden.
+    assert(
+        await evaluate(
+            `document.querySelector('[data-settings-active-model]')?.textContent.includes('Nemotron')`,
+        ),
+    );
+    assert(
+        await evaluate(
+            `document.querySelector('[data-settings-active-model-version]')?.textContent.includes('2026-01')`,
+        ),
+    );
+    assert.equal(await evaluate(`document.querySelector('#settings-choose-file')`), null);
+    assert.equal(await evaluate(`document.querySelector('#settings-copy-path')`), null);
+
+    // Switching to Russian stages a managed selection and applies cleanly.
+    await clickControl("#settings-model-ru");
+    assert.equal(await editor("model.kind"), "managed");
+    assert.equal(await editor("model.language"), "ru");
+    assert.equal(await editor("dirty"), true);
+    await clickControl("#settings-apply");
+    await until(() => editor("busy === false"), "Russian apply did not finish");
+    assert.equal(await applied("model_source.kind"), "managed");
+    assert.equal(await applied("model_source.language"), "ru");
+    assert(
+        await evaluate(
+            `document.querySelector('[data-settings-active-model]')?.textContent.includes('T-One')`,
+        ),
+    );
+
+    // Switching to Custom reveals folder picker and requires choosing a folder before enabling Apply.
+    await clickControl("#settings-model-custom");
+    assert.equal(await editor("dirty"), false);
+    assert(
+        await evaluate(`!!document.querySelector('[data-settings-custom-hint]')`),
+    );
     await evaluate(`window.fixtureFile='/models/ru-zipformer'`);
     await clickControl("#settings-choose-file");
+    assert.equal(await editor("model.kind"), "custom");
     assert.equal(await editor("model.path"), "/models/ru-zipformer");
-    assert.equal(await applied("model_path"), "/models/nemotron-160ms");
+    assert.equal(await applied("model_source.kind"), "managed");
     await editor(
         "edit({...window.settingsModule.settings_editor.values,audio_segment_size:22})",
     );
@@ -239,7 +286,7 @@ test("Settings defaults, drafts, models, audio devices and recovery", async ({
     await until(() => editor("busy === false"), "Failed apply did not finish");
     assert.equal(await editor("dirty"), true);
     assert.equal(await applied("audio_segment_size"), 31);
-    assert.equal(await applied("model_path"), "/models/nemotron-160ms");
+    assert.equal(await applied("model_source.kind"), "managed");
     assert(await evaluate(`!!document.querySelector('[data-settings-error]')`));
     await evaluate(`window.fixtureFailure=null;window.deferApply=true`);
     await clickControl("#settings-apply");
@@ -261,6 +308,7 @@ test("Settings defaults, drafts, models, audio devices and recovery", async ({
         `window.fixtureStates.app_state.obj.sidebar_open=false; window.fixtureStates.app_state.obj.overlay_config.style.font_size=77;window.finishApply();window.deferApply=false`,
     );
     await until(() => editor("busy === false"), "Apply did not finish");
+    assert.equal(await applied("model_source.kind"), "custom");
     assert.equal(await applied("model_path"), "/models/ru-zipformer");
     assert.equal(await applied("audio_segment_size"), 22);
     assert.equal(await applied("overlay_config.style.font_size"), 77);
@@ -269,7 +317,7 @@ test("Settings defaults, drafts, models, audio devices and recovery", async ({
         'edit({...window.settingsModule.settings_editor.values,current_device:{id:"mic-0",name:"Studio Microphone"},audio_segment_size:48})',
     );
     await editor(
-        'chooseModel({kind:"directory",path:"/models/nemotron-80ms"})',
+        'chooseModel({kind:"custom",path:"/models/nemotron-80ms"})',
     );
     await clickControl("#settings-reset");
     assert.equal(await editor("values.current_device.id"), "mic-0");
@@ -512,7 +560,7 @@ for (const [locale, width, height, font, reduced] of [
             await app.page.goto("/settings");
             await initialize();
             await evaluate(
-                "window.applied = JSON.parse(JSON.stringify(window.fixtureStates.app_state.obj)); window.applied.sidebar_open=false;window.applied.audio_segment_size=22;window.applied.model_path='/models/nemotron-160ms';window.applied.overlay_config.style.font_size=77;localStorage.setItem('fixture-settings',JSON.stringify(window.applied));",
+                "window.applied = JSON.parse(JSON.stringify(window.fixtureStates.app_state.obj)); window.applied.sidebar_open=false;window.applied.audio_segment_size=22;window.applied.model_source={kind:'managed',language:'en'};window.applied.model_path='/data/models/transcription/packs/en/nemotron-en-0.6b-160ms-int8-2026-01';window.applied.overlay_config.style.font_size=77;localStorage.setItem('fixture-settings',JSON.stringify(window.applied));",
             );
             await evaluate(
                 `localStorage.setItem('PARAGLIDE_LOCALE',${JSON.stringify(locale)})`,

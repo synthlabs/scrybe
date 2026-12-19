@@ -468,7 +468,13 @@
         <Sheet.Content
             id="home-details"
             closeLabel={msgs.home_details_close()}
-            class="w-[22.5rem] max-w-full p-0 sm:max-w-[22.5rem]"
+            class="w-[22.5rem] max-w-full p-0 focus:outline-none sm:max-w-[22.5rem]"
+            onOpenAutoFocus={(event) => {
+                event.preventDefault();
+                document
+                    .getElementById("home-details")
+                    ?.focus({ preventScroll: true });
+            }}
             onCloseAutoFocus={(event) => {
                 event.preventDefault();
                 if (!details_open)
