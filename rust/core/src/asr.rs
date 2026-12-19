@@ -19,7 +19,7 @@ use crate::audio::Cancellation;
 pub const DEFAULT_SAMPLE_RATE: u32 = 16_000;
 pub const DEFAULT_FEATURE_DIM: i32 = 80;
 pub const DEFAULT_CHUNK_MS: u32 = 160;
-pub const DEFAULT_PRIME_SILENCE_MS: u32 = 240;
+pub const DEFAULT_PRIME_SILENCE_MS: u32 = 160;
 pub const DEFAULT_NUM_THREADS: i32 = 4;
 
 #[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq, Eq, specta::Type)]
@@ -371,6 +371,7 @@ pub struct SherpaStreamingEngine {
     config: StreamingConfig,
     recognizer: sherpa_onnx::OnlineRecognizer,
     stream: sherpa_onnx::OnlineStream,
+    stream_input_sample_rate: Option<u32>,
     primed: bool,
 }
 
@@ -399,15 +400,14 @@ impl SherpaStreamingEngine {
                 )
             })?;
         let stream = recognizer.create_stream();
-        let mut engine = Self {
+        Ok(Self {
             pack,
             config,
             recognizer,
             stream,
+            stream_input_sample_rate: None,
             primed: false,
-        };
-        engine.prime_if_needed();
-        Ok(engine)
+        })
     }
 
     pub fn pack(&self) -> &ModelPackSpec {
@@ -424,8 +424,8 @@ impl SherpaStreamingEngine {
 
     pub fn reset_stream(&mut self) {
         self.recognizer.reset(&self.stream);
+        self.stream_input_sample_rate = None;
         self.primed = false;
-        self.prime_if_needed();
     }
 
     pub fn accept_samples(
@@ -437,11 +437,13 @@ impl SherpaStreamingEngine {
         if is_cancelled(cancelled) {
             return Ok(None);
         }
-        self.prime_if_needed();
+        let stream_rate = *self
+            .stream_input_sample_rate
+            .get_or_insert(input_sample_rate);
+        self.prime_if_needed(stream_rate);
         let started = Instant::now();
         if !samples.is_empty() {
-            self.stream
-                .accept_waveform(input_sample_rate as i32, samples);
+            self.stream.accept_waveform(stream_rate as i32, samples);
         }
 
         let Some(decode_steps) = self.decode_ready(cancelled) else {
@@ -475,11 +477,13 @@ impl SherpaStreamingEngine {
         }
         let started = Instant::now();
         // Tail padding gives streaming encoders enough lookahead frames to flush final words.
-        let tail_samples = (self.pack.sample_rate as usize * 320) / 1000;
+        let flush_rate = self
+            .stream_input_sample_rate
+            .unwrap_or(self.pack.sample_rate);
+        let tail_samples = (flush_rate as usize * 320) / 1000;
         if tail_samples > 0 {
             let tail = vec![0.0_f32; tail_samples];
-            self.stream
-                .accept_waveform(self.pack.sample_rate as i32, &tail);
+            self.stream.accept_waveform(flush_rate as i32, &tail);
         }
         self.stream.input_finished();
 
@@ -505,7 +509,7 @@ impl SherpaStreamingEngine {
         }))
     }
 
-    fn prime_if_needed(&mut self) {
+    fn prime_if_needed(&mut self, stream_rate: u32) {
         if self.primed {
             return;
         }
@@ -513,12 +517,10 @@ impl SherpaStreamingEngine {
         if self.config.prime_silence_ms == 0 {
             return;
         }
-        let silence_samples =
-            (self.pack.sample_rate as usize * self.config.prime_silence_ms as usize) / 1000;
+        let silence_samples = (stream_rate as usize * self.config.prime_silence_ms as usize) / 1000;
         if silence_samples > 0 {
             let silence = vec![0.0_f32; silence_samples];
-            self.stream
-                .accept_waveform(self.pack.sample_rate as i32, &silence);
+            self.stream.accept_waveform(stream_rate as i32, &silence);
         }
     }
 
