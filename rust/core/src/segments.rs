@@ -54,13 +54,17 @@ impl SegmentAccumulator {
             return None;
         }
 
+        Some(self.rollover_now(next_id))
+    }
+
+    pub fn rollover_now(&mut self, next_id: impl Into<String>) -> WhisperSegment {
         self.current = WhisperSegment {
             id: next_id.into(),
             index: self.current.index + 1,
             items: Vec::new(),
         };
 
-        Some(self.current.clone())
+        self.current.clone()
     }
 }
 
