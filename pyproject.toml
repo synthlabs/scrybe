@@ -19,5 +19,5 @@ markers = [
     "webkit: Linux WebKitGTK motion checks",
     "native: Linux Tauri and accessibility checks",
     "audio: private Linux sound-server checks",
-    "inference: explicit local Whisper and VAD inputs",
+    "inference: explicit local ASR model pack inputs",
 ]

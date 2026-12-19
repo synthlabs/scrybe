@@ -31,12 +31,14 @@ test("settings drafts isolate values and omit unrelated app preferences", () => 
     const state = {
         ...structuredClone(defaults),
         sidebar_open: false,
+        model_source: { kind: "managed", language: "en" },
         model_path: "/models/nemotron-160ms",
     };
     const draft = settingsValues(state);
     draft.transcription_settings.num_threads = 2;
     assert.equal(state.transcription_settings.num_threads, 4);
     assert.equal("sidebar_open" in draft, false);
+    assert.equal("model_source" in draft, false);
     assert.equal("model_path" in draft, false);
 });
 test("reconciliation adopts untouched changes while retaining individual edits", () => {

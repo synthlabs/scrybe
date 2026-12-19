@@ -11,6 +11,7 @@
     import { Label } from "$lib/components/ui/label/index.ts";
     import { Slider } from "$lib/components/ui/slider/index.ts";
     import * as Select from "$lib/components/ui/select/index.ts";
+    import * as ToggleGroup from "$lib/components/ui/toggle-group/index.ts";
     import Disclosure from "$lib/components/overlay/disclosure.svelte";
     import ApplyStatus from "$lib/components/console/apply-status.svelte";
     import { CheckTrace, IconMorph, IconMorphLayer } from "$utils/motion";
@@ -25,8 +26,12 @@
         type SettingsErrorKind,
     } from "$lib/bindings";
     import { groupAudioDevices, savedAudioDevice } from "$lib/audio-devices";
-    import { app_state } from "$lib/stores/state.svelte";
-    import { settings_editor as editor } from "$lib/stores/settings-editor.svelte";
+    import { app_state, internal_state } from "$lib/stores/state.svelte";
+    import {
+        modelSourceMode,
+        settings_editor as editor,
+        type ModelMode,
+    } from "$lib/stores/settings-editor.svelte";
     import {
         matchesSettings,
         modelFilename,
@@ -56,10 +61,18 @@
     const values = $derived(editor.values);
     const disabled = $derived(!app_state.ready || editor.busy);
     const searching = $derived(Boolean(search.trim()));
+    const active_mode = $derived(editor.model_mode);
+    const saved_mode = $derived(modelSourceMode(app_state.obj.model_source));
+    const runtime = $derived(internal_state.obj.asr_runtime);
     const displayed_path = $derived(
-        editor.model?.kind === "directory"
+        editor.model?.kind === "custom"
             ? editor.model.path
-            : app_state.obj.model_path,
+            : saved_mode === "custom"
+              ? app_state.obj.model_path
+              : "",
+    );
+    const custom_needs_folder = $derived(
+        active_mode === "custom" && !displayed_path,
     );
     const missing_device = $derived(
         !devices_loading &&
@@ -88,11 +101,25 @@
             ? msgs.audio_default_input({ device: name })
             : msgs.audio_default_output({ device: name });
     }
-    const model_label = $derived(
-        app_state.obj.model_path
+    const custom_model_label = $derived(
+        saved_mode === "custom" && app_state.obj.model_path
             ? modelFilename(app_state.obj.model_path)
             : msgs.settings_no_model(),
     );
+    const managed_model_label = $derived(
+        runtime.status === "ready" && runtime.model_name
+            ? runtime.model_name
+            : runtime.status === "downloading"
+              ? msgs.settings_downloading()
+              : runtime.status === "loading"
+                ? msgs.settings_loading_model()
+                : msgs.settings_no_model(),
+    );
+    const model_options: { value: ModelMode; label: () => string }[] = [
+        { value: "en", label: msgs.settings_model_option_english },
+        { value: "ru", label: msgs.settings_model_option_russian },
+        { value: "custom", label: msgs.settings_model_option_custom },
+    ];
     const error_messages: Record<SettingsErrorKind, () => string> = {
         busy: msgs.settings_error_busy,
         model_busy: msgs.settings_error_model_busy,
@@ -128,12 +155,18 @@
         match(
             msgs.settings_model_heading(),
             msgs.settings_model_desc(),
+            msgs.settings_model_option_english(),
+            msgs.settings_model_option_russian(),
+            msgs.settings_model_option_custom(),
+            msgs.settings_model_managed_desc(),
             msgs.settings_model_choose_file(),
             msgs.settings_model_path_label(),
             msgs.settings_custom_model(),
-            model_label,
+            custom_model_label,
+            managed_model_label,
+            runtime.model_version,
             displayed_path,
-            "model model_path sherpa onnx directory folder pack",
+            "model model_source model_path english russian custom sherpa onnx directory folder pack",
         ),
     );
     const support_match = $derived(
@@ -219,9 +252,9 @@
             });
             if (typeof path === "string")
                 editor.chooseModel(
-                    path === app_state.obj.model_path
+                    saved_mode === "custom" && path === app_state.obj.model_path
                         ? null
-                        : { kind: "directory", path },
+                        : { kind: "custom", path },
                 );
         } catch (error) {
             showActionError(
@@ -231,6 +264,15 @@
                 "settings_file_error",
             );
         }
+    }
+    function changeModelMode(next: string) {
+        if (next === "en" || next === "ru" || next === "custom") {
+            editor.selectModelMode(next);
+        }
+    }
+    async function retryManagedModel(language: "en" | "ru") {
+        editor.chooseModel({ kind: "managed", language });
+        await editor.apply();
     }
     async function copyPath() {
         try {
@@ -497,84 +539,174 @@
                     {msgs.settings_model_heading()}
                 </h2>
                 <div
-                    class="grid grid-cols-1 gap-3"
-                    data-settings-control="model-file"
+                    class="grid grid-cols-1 gap-4"
+                    data-settings-control="model-source"
                 >
-                    <div
-                        class="flex flex-wrap items-center justify-between gap-3"
-                    >
-                        <div class="min-w-0">
-                            <p class="text-muted-foreground mb-1 text-xs">
-                                {msgs.settings_current_model()}
-                            </p>
-                            <p class="text-sm font-medium break-words">
-                                {model_label}
-                            </p>
-                        </div>
-                        <Button
-                            id="settings-choose-file"
-                            variant="outline"
-                            size="sm"
-                            {disabled}
-                            onclick={chooseModelDirectory}
-                        >
-                            <Folder
-                                class="size-4"
-                            />{msgs.settings_model_choose_file()}
-                        </Button>
-                    </div>
                     <p class="text-muted-foreground text-sm leading-5">
-                        {msgs.settings_custom_desc()}
+                        {msgs.settings_model_desc()}
                     </p>
-                    {#if editor.model}
-                        <p
-                            class="border-border bg-background rounded-md border p-3 text-sm leading-5"
-                            role="status"
-                            data-settings-pending-model
+                    <ToggleGroup.Root
+                        type="single"
+                        value={active_mode}
+                        onValueChange={changeModelMode}
+                        {disabled}
+                        aria-label={msgs.settings_model_heading()}
+                        class="h-auto w-fit max-w-full flex-wrap"
+                    >
+                        {#each model_options as option (option.value)}
+                            <ToggleGroup.Item
+                                id={`settings-model-${option.value}`}
+                                value={option.value}
+                                class="h-auto px-3 py-1.5 text-sm"
+                            >
+                                {option.label()}
+                            </ToggleGroup.Item>
+                        {/each}
+                    </ToggleGroup.Root>
+                    {#if active_mode === "en" || active_mode === "ru"}
+                        <p class="text-muted-foreground text-sm leading-5">
+                            {msgs.settings_model_managed_desc()}
+                        </p>
+                        {#if active_mode === saved_mode}
+                            <div
+                                class="flex flex-wrap items-center justify-between gap-3"
+                            >
+                                <div class="min-w-0">
+                                    <p
+                                        class="text-muted-foreground mb-1 text-xs"
+                                    >
+                                        {msgs.settings_current_model()}
+                                    </p>
+                                    <p
+                                        class="text-sm font-medium break-words"
+                                        data-settings-active-model
+                                    >
+                                        {managed_model_label}
+                                    </p>
+                                    {#if runtime.status === "ready" && runtime.model_version}
+                                        <p
+                                            class="text-muted-foreground mt-0.5 font-mono text-xs"
+                                            data-settings-active-model-version
+                                        >
+                                            {msgs.settings_model_version({
+                                                version: runtime.model_version,
+                                            })}
+                                        </p>
+                                    {/if}
+                                </div>
+                                {#if runtime.status === "unavailable"}
+                                    <Button
+                                        id="settings-retry-model"
+                                        variant="outline"
+                                        size="sm"
+                                        {disabled}
+                                        onclick={() =>
+                                            retryManagedModel(active_mode)}
+                                    >
+                                        {msgs.settings_retry()}
+                                    </Button>
+                                {/if}
+                            </div>
+                        {/if}
+                        {#if editor.model?.kind === "managed"}
+                            <p
+                                class="border-border bg-background rounded-md border p-3 text-sm leading-5"
+                                role="status"
+                                data-settings-pending-model
+                            >
+                                {msgs.settings_pending_language({
+                                    language:
+                                        editor.model.language === "ru"
+                                            ? msgs.settings_model_option_russian()
+                                            : msgs.settings_model_option_english(),
+                                })}
+                            </p>
+                        {/if}
+                    {:else}
+                        <div
+                            class="flex flex-wrap items-center justify-between gap-3"
                         >
-                            {msgs.settings_pending_file({
-                                file: modelFilename(editor.model.path),
-                            })}
+                            <div class="min-w-0">
+                                <p class="text-muted-foreground mb-1 text-xs">
+                                    {msgs.settings_current_model()}
+                                </p>
+                                <p class="text-sm font-medium break-words">
+                                    {custom_model_label}
+                                </p>
+                            </div>
+                            <Button
+                                id="settings-choose-file"
+                                variant="outline"
+                                size="sm"
+                                {disabled}
+                                onclick={chooseModelDirectory}
+                            >
+                                <Folder
+                                    class="size-4"
+                                />{msgs.settings_model_choose_file()}
+                            </Button>
+                        </div>
+                        <p class="text-muted-foreground text-sm leading-5">
+                            {msgs.settings_custom_desc()}
+                        </p>
+                        {#if editor.model?.kind === "custom"}
+                            <p
+                                class="border-border bg-background rounded-md border p-3 text-sm leading-5"
+                                role="status"
+                                data-settings-pending-model
+                            >
+                                {msgs.settings_pending_file({
+                                    file: modelFilename(editor.model.path),
+                                })}
+                            </p>
+                        {:else if custom_needs_folder}
+                            <p
+                                class="border-border bg-background text-muted-foreground rounded-md border p-3 text-sm leading-5"
+                                role="status"
+                                data-settings-custom-hint
+                            >
+                                {msgs.settings_custom_choose_first()}
+                            </p>
+                        {/if}
+                        <div
+                            class="flex flex-wrap items-center justify-between gap-3"
+                        >
+                            <p class="text-muted-foreground text-xs">
+                                {msgs.settings_model_path_label()}
+                            </p>
+                            <Button
+                                id="settings-copy-path"
+                                variant="ghost"
+                                size="sm"
+                                disabled={!displayed_path}
+                                onclick={copyPath}
+                            >
+                                <IconMorph class="size-4">
+                                    <IconMorphLayer
+                                        active={copied}
+                                        class="text-scrybe"
+                                    >
+                                        <CheckTrace
+                                            active={copied}
+                                            class="size-4"
+                                        />
+                                    </IconMorphLayer>
+                                    <IconMorphLayer active={!copied}>
+                                        <Copy class="size-4" />
+                                    </IconMorphLayer>
+                                </IconMorph>
+                                {copied
+                                    ? msgs.settings_cache_copied()
+                                    : msgs.settings_cache_copy_aria()}
+                            </Button>
+                        </div>
+                        <p
+                            class="bg-background border-border rounded-md border p-3 font-mono text-xs leading-5 break-all"
+                        >
+                            {displayed_path ||
+                                msgs.settings_model_path_placeholder()}
                         </p>
                     {/if}
-                    <div
-                        class="flex flex-wrap items-center justify-between gap-3"
-                    >
-                        <p class="text-muted-foreground text-xs">
-                            {msgs.settings_model_path_label()}
-                        </p>
-                        <Button
-                            id="settings-copy-path"
-                            variant="ghost"
-                            size="sm"
-                            disabled={!displayed_path}
-                            onclick={copyPath}
-                        >
-                            <IconMorph class="size-4">
-                                <IconMorphLayer
-                                    active={copied}
-                                    class="text-scrybe"
-                                >
-                                    <CheckTrace
-                                        active={copied}
-                                        class="size-4"
-                                    />
-                                </IconMorphLayer>
-                                <IconMorphLayer active={!copied}>
-                                    <Copy class="size-4" />
-                                </IconMorphLayer>
-                            </IconMorph>
-                            {copied
-                                ? msgs.settings_cache_copied()
-                                : msgs.settings_cache_copy_aria()}
-                        </Button>
-                    </div>
-                    <p
-                        class="bg-background border-border rounded-md border p-3 font-mono text-xs leading-5 break-all"
-                    >
-                        {displayed_path ||
-                            msgs.settings_model_path_placeholder()}
-                    </p>
                 </div>
             </Panel>
         {/if}

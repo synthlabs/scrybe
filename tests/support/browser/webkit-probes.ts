@@ -42,9 +42,13 @@ export async function inspectWebKitCase(options: MotionCase, kind: string) {
     window.fixtureStates = await import("$lib/stores/state.svelte");
     window.editorModule = await import("$lib/stores/overlay-editor.svelte");
     if (!options.native) {
-        if (path === "/settings")
+        if (path === "/settings") {
+            window.fixtureStates.app_state.obj.model_source = {
+                kind: "custom",
+            };
             window.fixtureStates.app_state.obj.model_path =
-                "/models/ggml-base-q8_0.bin";
+                "/models/nemotron-160ms";
+        }
         for (const state of Object.values(window.fixtureStates))
             state.ready = true;
         document.documentElement.style.fontSize = options.font + "px";

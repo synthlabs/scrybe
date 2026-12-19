@@ -26,7 +26,7 @@ const backendOwnedTypes = [
     "OverlayTestState",
     "WebsocketRequest",
     "WebsocketResponse",
-    "WhisperSegment",
+    "TranscriptSegment",
 ];
 
 const backendSources = new Map(

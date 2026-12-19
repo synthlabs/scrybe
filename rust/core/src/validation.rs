@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     asr::TranscriptItem,
-    audio::{mono_from_interleaved, resample_audio, WHISPER_SAMPLE_RATE},
+    audio::{mono_from_interleaved, resample_audio, ASR_SAMPLE_RATE},
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -100,10 +100,10 @@ pub fn load_wav_fixture(path: impl AsRef<Path>) -> Result<AudioFixture, anyhow::
     };
 
     let mono = mono_from_interleaved(&interleaved, spec.channels);
-    let samples = if spec.sample_rate == WHISPER_SAMPLE_RATE {
+    let samples = if spec.sample_rate == ASR_SAMPLE_RATE {
         mono
     } else {
-        resample_audio(&mono, spec.sample_rate, WHISPER_SAMPLE_RATE, 1)
+        resample_audio(&mono, spec.sample_rate, ASR_SAMPLE_RATE, 1)
     };
 
     let duration_ms = if spec.sample_rate == 0 || spec.channels == 0 {

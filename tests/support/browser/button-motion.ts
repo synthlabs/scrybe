@@ -336,7 +336,7 @@ export async function inspectButtonMotion({ reducedMotion = false } = {}) {
     await goto("/settings");
     await pause(300);
     const advanced = document.querySelector<HTMLElement>(
-        "#settings-model-advanced",
+        "#settings-audio-advanced",
     )!;
     check(
         advanced?.classList.contains("scrybe-button"),

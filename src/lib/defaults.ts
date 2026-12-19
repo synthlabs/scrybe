@@ -20,6 +20,10 @@ export let DefaultAppState: AppState = {
         name: "",
         id: "",
     },
+    model_source: {
+        kind: "managed",
+        language: "en",
+    },
     model_path: "",
     audio_segment_size: 30,
     sidebar_open: true,
@@ -59,6 +63,8 @@ export let DefaultInternalState: InternalState = {
         status: "unconfigured",
         provider: "",
         model_name: "",
+        model_version: "",
+        model_id: "",
         reason: "",
     },
 };

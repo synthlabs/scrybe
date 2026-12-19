@@ -1,4 +1,4 @@
-use super::{AudioError, AudioErrorKind, Cancellation, FailureHandler, WHISPER_SAMPLE_RATE};
+use super::{AudioError, AudioErrorKind, Cancellation, FailureHandler, ASR_SAMPLE_RATE};
 use crate::devices::{AudioDevice, AudioDeviceOption, AudioSourceKind, DEFAULT_OUTPUT_ID};
 use libpulse_binding as pulse;
 use pulse::{callbacks::ListResult, context::Context, mainloop::standard::Mainloop};
@@ -384,7 +384,7 @@ fn capture(
     let spec = pulse::sample::Spec {
         format: pulse::sample::Format::FLOAT32NE,
         channels: 1,
-        rate: WHISPER_SAMPLE_RATE,
+        rate: ASR_SAMPLE_RATE,
     };
     let mut stream = pulse::stream::Stream::new(&mut connection.context, "Captions", &spec, None)
         .ok_or_else(|| {
@@ -398,7 +398,7 @@ fn capture(
         tlength: u32::MAX,
         prebuf: u32::MAX,
         minreq: u32::MAX,
-        fragsize: WHISPER_SAMPLE_RATE / 50 * 4,
+        fragsize: ASR_SAMPLE_RATE / 50 * 4,
     };
     stream
         .connect_record(

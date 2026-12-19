@@ -11,7 +11,7 @@ use scrybe_core::{
         EndpointRules, SherpaStreamingEngine, StreamingConfig, TranscriptItem, DEFAULT_CHUNK_MS,
         DEFAULT_NUM_THREADS, DEFAULT_PRIME_SILENCE_MS,
     },
-    audio::WHISPER_SAMPLE_RATE,
+    audio::ASR_SAMPLE_RATE,
     metrics::nearest_rank_percentile,
     segments::{SegmentAccumulator, SegmentEmissionDecision, SegmentEmissionGate},
     validation::{
@@ -136,8 +136,8 @@ fn run() -> Result<(), anyhow::Error> {
     let mut engine = SherpaStreamingEngine::from_dir(&model, config.clone())?;
     let load_ms = load_started.elapsed().as_secs_f64() * 1000.0;
 
-    let chunk_samples = ((config.chunk_ms as usize) * (WHISPER_SAMPLE_RATE as usize) / 1000).max(1);
-    let max_segment_samples = (args.max_segment_s as usize) * (WHISPER_SAMPLE_RATE as usize);
+    let chunk_samples = ((config.chunk_ms as usize) * (ASR_SAMPLE_RATE as usize) / 1000).max(1);
+    let max_segment_samples = (args.max_segment_s as usize) * (ASR_SAMPLE_RATE as usize);
 
     let mut accumulator = SegmentAccumulator::new("seg-0", Duration::from_secs(args.max_segment_s));
     let mut gate = SegmentEmissionGate::new();
@@ -168,13 +168,13 @@ fn run() -> Result<(), anyhow::Error> {
         segment_samples_fed += chunk.len();
 
         let step = engine
-            .accept_samples(chunk, WHISPER_SAMPLE_RATE, None)?
+            .accept_samples(chunk, ASR_SAMPLE_RATE, None)?
             .expect("non-cancellable benchmark cannot be cancelled");
         total_compute_ms += step.inference_ms;
         step_timings_ms.push(step.inference_ms);
 
         let elapsed_audio_ms =
-            ((total_samples_fed as f64 / WHISPER_SAMPLE_RATE as f64) * 1000.0).round() as i64;
+            ((total_samples_fed as f64 / ASR_SAMPLE_RATE as f64) * 1000.0).round() as i64;
 
         if !step.text.is_empty() {
             if ttft_audio_ms.is_none() {

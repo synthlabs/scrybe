@@ -1,6 +1,6 @@
 use clap::{Parser, Subcommand};
 use scrybe_core::{
-    audio::{self, AudioErrorKind, AudioManager, WHISPER_SAMPLE_RATE},
+    audio::{self, AudioErrorKind, AudioManager, ASR_SAMPLE_RATE},
     devices::AudioDevice,
 };
 use std::{
@@ -164,7 +164,7 @@ fn main() -> anyhow::Result<()> {
                     path,
                     hound::WavSpec {
                         channels: 1,
-                        sample_rate: WHISPER_SAMPLE_RATE,
+                        sample_rate: ASR_SAMPLE_RATE,
                         bits_per_sample: 16,
                         sample_format: hound::SampleFormat::Int,
                     },
@@ -176,7 +176,7 @@ fn main() -> anyhow::Result<()> {
             }
             println!(
                 "{}",
-                serde_json::json!({"event": "captured", "frames": samples.len(), "sample_rate": WHISPER_SAMPLE_RATE, "channels": 1, "rms": rms})
+                serde_json::json!({"event": "captured", "frames": samples.len(), "sample_rate": ASR_SAMPLE_RATE, "channels": 1, "rms": rms})
             );
         }
     }

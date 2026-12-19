@@ -25,7 +25,6 @@
         "test:inference": "uv run --locked pytest tests/python/inference --junitxml=target/test-results/inference.xml",
         "test:packaging:artifacts": "node tests/packaging/artifacts.mjs",
         "setup:inference-fixtures": "uv run --locked python -m tests.support.python.inference",
-        "setup:vad": "uv run --locked python -m tests.support.python.models",
         "test": "pnpm test:unit && pnpm test:shared && pnpm test:screenshots && pnpm test:python && pnpm test:rust && pnpm test:packaging && pnpm test:browser && pnpm test:internal",
         "verify": "pnpm check && pnpm build && pnpm test && cargo fmt --all --check && git diff --check && git -C utils diff --check"
     },

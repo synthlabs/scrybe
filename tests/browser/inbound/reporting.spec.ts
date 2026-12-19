@@ -199,12 +199,12 @@ test("Report retries, reviewed diagnostics, inline recovery and global errors", 
         "settings-report",
     );
     await evaluate(
-        `window.fixtureStates.internal_state.obj.runtime_dependency={status:'ready_cpu_fallback',reason:'GPU fixture',has_nvidia_gpu:true,action_url:'https://example.test/driver'}`,
+        `window.fixtureStates.internal_state.obj.asr_runtime={status:'downloading',provider:'',model_name:'',model_version:'',model_id:'',reason:''}`,
     );
     await delay(300);
     assert.equal(await notificationCount(), 0);
     await evaluate(
-        `window.fixtureStates.internal_state.obj.runtime_dependency={status:'unavailable',reason:'Runtime fixture',has_nvidia_gpu:true,action_url:'https://example.test/driver'}`,
+        `window.fixtureStates.internal_state.obj.asr_runtime={status:'unavailable',provider:'',model_name:'',model_version:'',model_id:'',reason:'Runtime fixture'}`,
     );
     await until(
         async () => (await notificationCount()) === 1,
@@ -214,14 +214,7 @@ test("Report retries, reviewed diagnostics, inline recovery and global errors", 
         await evaluate(
             `document.querySelectorAll('[data-inbound-toast] button').length`,
         ),
-        3,
-    );
-    await click("[data-inbound-toast] button:first-child");
-    assert.equal(
-        await evaluate(
-            `window.calls.some(c=>c.command==='plugin:opener|open_url')`,
-        ),
-        true,
+        2,
     );
     await clearNotifications();
     await evaluate(
