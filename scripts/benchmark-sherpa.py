@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_BIN = ROOT / "target/release/transcribe_sherpa.exe" if sys.platform == "win32" else ROOT / "target/release/transcribe_sherpa"
+DEFAULT_BIN = ROOT / "target/release/transcribe_fixture.exe" if sys.platform == "win32" else ROOT / "target/release/transcribe_fixture"
 DEFAULT_MODELS = ROOT / "target/test-fixtures/sherpa/models"
 DEFAULT_INFERENCE = ROOT / "target/test-fixtures/inference"
 
@@ -62,7 +62,7 @@ def main() -> int:
     args = parser.parse_args()
 
     if not args.binary.is_file():
-        print(f"Missing benchmark binary: {args.binary}. Build with: cargo build --locked --release -p scrybe_core --features asr-runtime --bin transcribe_sherpa", file=sys.stderr)
+        print(f"Missing benchmark binary: {args.binary}. Build with: cargo build --locked --release -p scrybe_core --features asr-runtime --bin transcribe_fixture", file=sys.stderr)
         return 1
 
     nem_160 = args.models_dir / "sherpa-onnx-nemotron-speech-streaming-en-0.6b-160ms-int8-2026-04-25"

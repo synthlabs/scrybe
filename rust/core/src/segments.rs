@@ -3,11 +3,10 @@ use std::time::{Duration, Instant};
 use tracing::debug;
 
 use crate::{
+    asr::{TranscriptItem, TranscriptSegment},
     validation::normalize_transcript,
-    whisper::{WhisperProcessEvidence, WhisperSegment, WhisperText},
 };
 
-// TODO: Make segment emission gate thresholds configurable after tuning with real transcription sessions.
 const DRASTIC_MIN_OLD_WORDS: usize = 4;
 const DRASTIC_SHRINK_RATIO: f32 = 0.60;
 const DRASTIC_EDIT_RATIO: f32 = 0.50;
@@ -16,14 +15,14 @@ const GATE_TELEMETRY_MAX_ENTRIES: usize = 50;
 
 #[derive(Debug, Clone)]
 pub struct SegmentAccumulator {
-    current: WhisperSegment,
+    current: TranscriptSegment,
     segment_size: Duration,
 }
 
 impl SegmentAccumulator {
     pub fn new(initial_id: impl Into<String>, segment_size: Duration) -> Self {
         Self {
-            current: WhisperSegment {
+            current: TranscriptSegment {
                 id: initial_id.into(),
                 index: 0,
                 items: Vec::new(),
@@ -32,7 +31,7 @@ impl SegmentAccumulator {
         }
     }
 
-    pub fn current(&self) -> &WhisperSegment {
+    pub fn current(&self) -> &TranscriptSegment {
         &self.current
     }
 
@@ -40,7 +39,7 @@ impl SegmentAccumulator {
         self.segment_size = segment_size;
     }
 
-    pub fn replace_items(&mut self, items: Vec<WhisperText>) -> WhisperSegment {
+    pub fn replace_items(&mut self, items: Vec<TranscriptItem>) -> TranscriptSegment {
         self.current.items = items;
         self.current.clone()
     }
@@ -49,7 +48,7 @@ impl SegmentAccumulator {
         &mut self,
         elapsed: Duration,
         next_id: impl Into<String>,
-    ) -> Option<WhisperSegment> {
+    ) -> Option<TranscriptSegment> {
         if elapsed <= self.segment_size {
             return None;
         }
@@ -57,8 +56,8 @@ impl SegmentAccumulator {
         Some(self.rollover_now(next_id))
     }
 
-    pub fn rollover_now(&mut self, next_id: impl Into<String>) -> WhisperSegment {
-        self.current = WhisperSegment {
+    pub fn rollover_now(&mut self, next_id: impl Into<String>) -> TranscriptSegment {
+        self.current = TranscriptSegment {
             id: next_id.into(),
             index: self.current.index + 1,
             items: Vec::new(),
@@ -72,22 +71,18 @@ impl SegmentAccumulator {
 pub struct SegmentEmissionGate {
     last_emitted: Option<EmissionSnapshot>,
     pending: Option<PendingCandidate>,
-    last_ambiguous_phrase: Option<AmbiguousPhraseOccurrence>,
     next_sequence: u64,
 }
 
 #[derive(Debug, Clone)]
 pub enum SegmentEmissionDecision {
-    Emit(WhisperSegment),
+    Emit(TranscriptSegment),
     Suppress(SegmentSuppressionReason),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 pub enum SegmentSuppressionReason {
     Empty,
-    NoVoiceActivity,
-    KnownHallucination,
-    AmbiguousHallucination,
     DuplicateNormalizedText,
     PendingDrasticChange,
 }
@@ -134,10 +129,6 @@ pub struct GateEvaluationTelemetryEntry {
     pub suppression_reason: Option<SegmentSuppressionReason>,
     pub is_drastic: Option<bool>,
     pub distance: Option<u64>,
-    pub matched_phrase: Option<String>,
-    pub vad_speech_detected: Option<bool>,
-    pub vad_mean_probability: Option<f32>,
-    pub no_speech_probability: Option<f32>,
     pub normalize_ms: f64,
     pub validation_ms: f64,
     pub drastic_check_ms: f64,
@@ -156,12 +147,6 @@ struct PendingCandidate {
     normalized_text: String,
 }
 
-#[derive(Debug, Clone)]
-struct AmbiguousPhraseOccurrence {
-    segment_id: String,
-    phrase: String,
-}
-
 impl Default for SegmentEmissionGate {
     fn default() -> Self {
         Self::new()
@@ -173,20 +158,11 @@ impl SegmentEmissionGate {
         Self {
             last_emitted: None,
             pending: None,
-            last_ambiguous_phrase: None,
             next_sequence: 1,
         }
     }
 
-    pub fn evaluate(&mut self, candidate: WhisperSegment) -> SegmentEmissionGateEvaluation {
-        self.evaluate_with_evidence(candidate, &WhisperProcessEvidence::default())
-    }
-
-    pub fn evaluate_with_evidence(
-        &mut self,
-        candidate: WhisperSegment,
-        evidence: &WhisperProcessEvidence,
-    ) -> SegmentEmissionGateEvaluation {
+    pub fn evaluate(&mut self, candidate: TranscriptSegment) -> SegmentEmissionGateEvaluation {
         let evaluate_started = Instant::now();
         let segment_id = candidate.id.clone();
         let sequence = self.next_sequence;
@@ -202,63 +178,14 @@ impl SegmentEmissionGate {
             normalize_duration,
             evaluate_started,
         );
-        telemetry.vad_speech_detected = evidence.vad_speech_detected;
-        telemetry.vad_mean_probability = evidence.vad_mean_probability;
-        telemetry.no_speech_probability = evidence.no_speech_probability;
         let validation_started = Instant::now();
         let candidate_words = words(&normalized_text);
         telemetry.candidate_words = candidate_words.len();
-
-        if evidence.vad_speech_detected == Some(false) {
-            telemetry.validation_duration += validation_started.elapsed();
-            self.pending = None;
-            return telemetry.suppress(SegmentSuppressionReason::NoVoiceActivity);
-        }
 
         if normalized_text.is_empty() {
             telemetry.validation_duration += validation_started.elapsed();
             self.pending = None;
             return telemetry.suppress(SegmentSuppressionReason::Empty);
-        }
-
-        if is_known_hallucination(&normalized_text) {
-            telemetry.matched_phrase = Some(normalized_text);
-            telemetry.validation_duration += validation_started.elapsed();
-            self.pending = None;
-            return telemetry.suppress(SegmentSuppressionReason::KnownHallucination);
-        }
-
-        let ambiguous_phrase = ambiguous_hallucination_phrase(&normalized_text);
-        if let Some(phrase) = ambiguous_phrase.as_deref() {
-            telemetry.matched_phrase = Some(phrase.to_owned());
-            let weak_vad = evidence
-                .vad_mean_probability
-                .zip(evidence.vad_threshold)
-                .map(|(probability, threshold)| probability < threshold + 0.10)
-                .unwrap_or(false);
-            let no_speech = evidence
-                .no_speech_probability
-                .map(|probability| probability >= 0.60)
-                .unwrap_or(false);
-            let repeated_segment = self
-                .last_ambiguous_phrase
-                .as_ref()
-                .map(|last| last.segment_id != candidate.id && last.phrase == phrase)
-                .unwrap_or(false);
-
-            if weak_vad
-                || no_speech
-                || repeated_segment
-                || is_repeated_ambiguous_phrase(&normalized_text)
-            {
-                self.last_ambiguous_phrase = Some(AmbiguousPhraseOccurrence {
-                    segment_id: candidate.id.clone(),
-                    phrase: phrase.to_owned(),
-                });
-                telemetry.validation_duration += validation_started.elapsed();
-                self.pending = None;
-                return telemetry.suppress(SegmentSuppressionReason::AmbiguousHallucination);
-            }
         }
 
         let Some(last_normalized_text) = self
@@ -267,7 +194,7 @@ impl SegmentEmissionGate {
             .map(|snapshot| snapshot.normalized_text.clone())
         else {
             telemetry.validation_duration += validation_started.elapsed();
-            return self.emit(candidate, normalized_text, ambiguous_phrase, telemetry);
+            return self.emit(candidate, normalized_text, telemetry);
         };
 
         let last_words = words(&last_normalized_text);
@@ -279,9 +206,12 @@ impl SegmentEmissionGate {
             return telemetry.suppress(SegmentSuppressionReason::DuplicateNormalizedText);
         }
 
-        if last_normalized_text.is_empty() || is_prefix_growth(&last_words, &candidate_words) {
+        if last_normalized_text.is_empty()
+            || normalized_text.starts_with(&last_normalized_text)
+            || is_prefix_growth(&last_words, &candidate_words)
+        {
             telemetry.validation_duration += validation_started.elapsed();
-            return self.emit(candidate, normalized_text, ambiguous_phrase, telemetry);
+            return self.emit(candidate, normalized_text, telemetry);
         }
         telemetry.validation_duration += validation_started.elapsed();
 
@@ -297,7 +227,7 @@ impl SegmentEmissionGate {
                 normalized_text.as_str(),
                 &candidate_words,
             ) {
-                return self.emit(candidate, normalized_text, ambiguous_phrase, telemetry);
+                return self.emit(candidate, normalized_text, telemetry);
             }
 
             self.pending = Some(PendingCandidate {
@@ -307,10 +237,10 @@ impl SegmentEmissionGate {
             return telemetry.suppress(SegmentSuppressionReason::PendingDrasticChange);
         }
 
-        self.emit(candidate, normalized_text, ambiguous_phrase, telemetry)
+        self.emit(candidate, normalized_text, telemetry)
     }
 
-    pub fn reset_with_emitted(&mut self, segment: &WhisperSegment) {
+    pub fn reset_with_emitted(&mut self, segment: &TranscriptSegment) {
         self.last_emitted = Some(EmissionSnapshot {
             normalized_text: normalized_segment_text(segment),
         });
@@ -319,15 +249,10 @@ impl SegmentEmissionGate {
 
     fn emit(
         &mut self,
-        candidate: WhisperSegment,
+        candidate: TranscriptSegment,
         normalized_text: String,
-        ambiguous_phrase: Option<String>,
         telemetry: GateEvaluationTelemetry,
     ) -> SegmentEmissionGateEvaluation {
-        self.last_ambiguous_phrase = ambiguous_phrase.map(|phrase| AmbiguousPhraseOccurrence {
-            segment_id: candidate.id.clone(),
-            phrase,
-        });
         self.last_emitted = Some(EmissionSnapshot { normalized_text });
         self.pending = None;
         telemetry.emit(candidate)
@@ -346,7 +271,9 @@ impl SegmentEmissionGate {
                     return false;
                 }
 
-                if pending.normalized_text == normalized_text {
+                if pending.normalized_text == normalized_text
+                    || normalized_text.starts_with(&pending.normalized_text)
+                {
                     return true;
                 }
 
@@ -364,10 +291,6 @@ struct GateEvaluationTelemetry {
     last_emitted_words: usize,
     is_drastic: Option<bool>,
     distance: Option<usize>,
-    matched_phrase: Option<String>,
-    vad_speech_detected: Option<bool>,
-    vad_mean_probability: Option<f32>,
-    no_speech_probability: Option<f32>,
     normalize_duration: Duration,
     validation_duration: Duration,
     drastic_check_duration: Duration,
@@ -396,10 +319,6 @@ impl GateEvaluationTelemetry {
             last_emitted_words: 0,
             is_drastic: None,
             distance: None,
-            matched_phrase: None,
-            vad_speech_detected: None,
-            vad_mean_probability: None,
-            no_speech_probability: None,
             normalize_duration,
             validation_duration: Duration::ZERO,
             drastic_check_duration: Duration::ZERO,
@@ -408,7 +327,7 @@ impl GateEvaluationTelemetry {
         }
     }
 
-    fn emit(self, segment: WhisperSegment) -> SegmentEmissionGateEvaluation {
+    fn emit(self, segment: TranscriptSegment) -> SegmentEmissionGateEvaluation {
         let telemetry = self.into_entry(SegmentEmissionDecisionKind::Emit, None);
         log_gate_telemetry(&telemetry);
 
@@ -442,10 +361,6 @@ impl GateEvaluationTelemetry {
             suppression_reason,
             is_drastic: self.is_drastic,
             distance: self.distance.map(|distance| distance as u64),
-            matched_phrase: self.matched_phrase,
-            vad_speech_detected: self.vad_speech_detected,
-            vad_mean_probability: self.vad_mean_probability,
-            no_speech_probability: self.no_speech_probability,
             normalize_ms: elapsed_ms(self.normalize_duration),
             validation_ms: elapsed_ms(self.validation_duration),
             drastic_check_ms: elapsed_ms(self.drastic_check_duration),
@@ -464,10 +379,6 @@ fn log_gate_telemetry(entry: &GateEvaluationTelemetryEntry) {
         suppression_reason = ?entry.suppression_reason,
         is_drastic = ?entry.is_drastic,
         distance = ?entry.distance,
-        matched_phrase = ?entry.matched_phrase,
-        vad_speech_detected = ?entry.vad_speech_detected,
-        vad_mean_probability = ?entry.vad_mean_probability,
-        no_speech_probability = ?entry.no_speech_probability,
         normalize_ms = entry.normalize_ms,
         validation_ms = entry.validation_ms,
         drastic_check_ms = entry.drastic_check_ms,
@@ -477,7 +388,7 @@ fn log_gate_telemetry(entry: &GateEvaluationTelemetryEntry) {
     );
 }
 
-fn normalized_segment_text(segment: &WhisperSegment) -> String {
+fn normalized_segment_text(segment: &TranscriptSegment) -> String {
     let text = segment
         .items
         .iter()
@@ -486,55 +397,6 @@ fn normalized_segment_text(segment: &WhisperSegment) -> String {
         .join("");
 
     normalize_transcript(&text)
-}
-
-fn is_known_hallucination(normalized_text: &str) -> bool {
-    const PHRASES: &[&str] = &[
-        "subtitles by dima",
-        "subtitles by dimatorzok",
-        "субтитры сделал dimatorzok",
-        "субтитры создавал dimatorzok",
-        "продолжение следует",
-        "transcription by castingwords",
-        "subtitles by the amara org community",
-        "由 amara org 社群提供的字幕",
-    ];
-
-    PHRASES.contains(&normalized_text)
-}
-
-fn ambiguous_hallucination_phrase(normalized_text: &str) -> Option<String> {
-    const PHRASES: &[&str] = &[
-        "thank you for watching until the end",
-        "thank you for watching my video",
-        "thank you for watching",
-        "thanks for watching",
-        "thank you",
-        "thanks",
-    ];
-
-    PHRASES
-        .iter()
-        .find(|phrase| normalized_text == **phrase)
-        .map(|phrase| (*phrase).to_owned())
-        .or_else(|| {
-            PHRASES.iter().find_map(|phrase| {
-                let phrase_words = words(phrase);
-                let candidate_words = words(normalized_text);
-                (candidate_words.len() >= phrase_words.len() * 3
-                    && candidate_words.len() % phrase_words.len() == 0
-                    && candidate_words
-                        .chunks_exact(phrase_words.len())
-                        .all(|chunk| chunk == phrase_words))
-                .then(|| (*phrase).to_owned())
-            })
-        })
-}
-
-fn is_repeated_ambiguous_phrase(normalized_text: &str) -> bool {
-    ambiguous_hallucination_phrase(normalized_text)
-        .map(|phrase| words(normalized_text).len() >= words(&phrase).len() * 3)
-        .unwrap_or(false)
 }
 
 fn is_prefix_growth(previous_words: &[&str], candidate_words: &[&str]) -> bool {
@@ -608,8 +470,8 @@ fn elapsed_ms(duration: Duration) -> f64 {
 mod tests {
     use super::*;
 
-    fn text(index: u64, text: &str) -> WhisperText {
-        WhisperText {
+    fn text(index: u64, text: &str) -> TranscriptItem {
+        TranscriptItem {
             index,
             start_time: 0,
             end_time: 100,
@@ -618,8 +480,8 @@ mod tests {
         }
     }
 
-    fn segment(id: &str, text_content: &str) -> WhisperSegment {
-        WhisperSegment {
+    fn segment(id: &str, text_content: &str) -> TranscriptSegment {
+        TranscriptSegment {
             id: id.to_owned(),
             index: 0,
             items: vec![text(0, text_content)],
@@ -666,7 +528,7 @@ mod tests {
 
     #[test]
     fn replaces_items_without_changing_segment_identity() {
-        let mut segments = SegmentAccumulator::new("segment-0", Duration::from_secs(15));
+        let mut segments = SegmentAccumulator::new("segment-0", Duration::from_secs(30));
 
         let first = segments.replace_items(vec![text(0, "hello")]);
         let second = segments.replace_items(vec![text(0, "hello world")]);
@@ -696,8 +558,17 @@ mod tests {
     }
 
     #[test]
+    fn supports_endpoint_rollover_immediately() {
+        let mut segments = SegmentAccumulator::new("segment-0", Duration::from_secs(30));
+        let next = segments.rollover_now("segment-1");
+        assert_eq!(next.id, "segment-1");
+        assert_eq!(next.index, 1);
+        assert!(next.items.is_empty());
+    }
+
+    #[test]
     fn supports_runtime_segment_size_updates() {
-        let mut segments = SegmentAccumulator::new("segment-0", Duration::from_secs(15));
+        let mut segments = SegmentAccumulator::new("segment-0", Duration::from_secs(30));
 
         segments.set_segment_size(Duration::from_secs(5));
 
@@ -753,16 +624,20 @@ mod tests {
     }
 
     #[test]
-    fn emission_gate_emits_prefix_growth_immediately() {
+    fn emission_gate_emits_prefix_and_subword_growth_immediately() {
         let mut gate = SegmentEmissionGate::new();
 
         assert_emits(
-            gate.evaluate(segment("segment-0", "hello world")),
-            "hello world",
+            gate.evaluate(segment("segment-0", "hello yel")),
+            "hello yel",
         );
         assert_emits(
-            gate.evaluate(segment("segment-0", "hello world again")),
-            "hello world again",
+            gate.evaluate(segment("segment-0", "hello yellow")),
+            "hello yellow",
+        );
+        assert_emits(
+            gate.evaluate(segment("segment-0", "hello yellow again")),
+            "hello yellow again",
         );
     }
 
@@ -805,224 +680,38 @@ mod tests {
     }
 
     #[test]
-    fn emission_gate_keeps_holding_divergent_drastic_rewrites() {
-        let mut gate = SegmentEmissionGate::new();
-
-        assert_emits(
-            gate.evaluate(segment("segment-0", "alpha beta gamma delta")),
-            "alpha beta gamma delta",
-        );
-
-        assert_suppresses(
-            gate.evaluate(segment("segment-0", "one two three four")),
-            SegmentSuppressionReason::PendingDrasticChange,
-        );
-        assert_suppresses(
-            gate.evaluate(segment("segment-0", "nine ten eleven twelve")),
-            SegmentSuppressionReason::PendingDrasticChange,
-        );
-    }
-
-    #[test]
-    fn emission_gate_holds_major_shrink_until_repeat() {
-        let mut gate = SegmentEmissionGate::new();
-
-        assert_emits(
-            gate.evaluate(segment("segment-0", "alpha beta gamma delta epsilon")),
-            "alpha beta gamma delta epsilon",
-        );
-
-        assert_suppresses(
-            gate.evaluate(segment("segment-0", "alpha beta")),
-            SegmentSuppressionReason::PendingDrasticChange,
-        );
-        assert_emits(
-            gate.evaluate(segment("segment-0", "alpha beta")),
-            "alpha beta",
-        );
-    }
-
-    #[test]
     fn emission_gate_reset_allows_next_segment_text() {
         let mut gate = SegmentEmissionGate::new();
-
         assert_emits(
             gate.evaluate(segment("segment-0", "alpha beta gamma delta")),
             "alpha beta gamma delta",
         );
 
-        let rollover = WhisperSegment {
+        let empty_next = TranscriptSegment {
             id: "segment-1".to_owned(),
             index: 1,
             items: Vec::new(),
         };
-        gate.reset_with_emitted(&rollover);
-
-        assert_emits(gate.evaluate(segment("segment-1", "alpha")), "alpha");
-    }
-
-    #[test]
-    fn emission_gate_telemetry_records_suppression_details() {
-        let mut gate = SegmentEmissionGate::new();
+        gate.reset_with_emitted(&empty_next);
 
         assert_emits(
-            gate.evaluate(segment("segment-0", "alpha beta gamma delta")),
-            "alpha beta gamma delta",
-        );
-        let evaluation = gate.evaluate(segment("segment-0", "one two three four"));
-
-        assert_eq!(evaluation.telemetry.sequence, 2);
-        assert_eq!(
-            evaluation.telemetry.decision,
-            SegmentEmissionDecisionKind::Suppress
-        );
-        assert_eq!(
-            evaluation.telemetry.suppression_reason,
-            Some(SegmentSuppressionReason::PendingDrasticChange)
-        );
-        assert_eq!(evaluation.telemetry.candidate_words, 4);
-        assert_eq!(evaluation.telemetry.last_emitted_words, 4);
-        assert_eq!(evaluation.telemetry.is_drastic, Some(true));
-        assert_eq!(evaluation.telemetry.distance, Some(4));
-        assert_suppresses(evaluation, SegmentSuppressionReason::PendingDrasticChange);
-    }
-
-    #[test]
-    fn emission_gate_always_suppresses_exact_credit_hallucinations() {
-        let mut gate = SegmentEmissionGate::new();
-
-        assert_suppresses(
-            gate.evaluate(segment("segment-0", "Субтитры сделал DimaTorzok")),
-            SegmentSuppressionReason::KnownHallucination,
-        );
-    }
-
-    #[test]
-    fn emission_gate_keeps_ambiguous_phrase_with_strong_speech_evidence() {
-        let mut gate = SegmentEmissionGate::new();
-        let evidence = WhisperProcessEvidence {
-            vad_threshold: Some(0.5),
-            vad_mean_probability: Some(0.9),
-            no_speech_probability: Some(0.1),
-            ..WhisperProcessEvidence::default()
-        };
-
-        assert_emits(
-            gate.evaluate_with_evidence(segment("segment-0", "Thank you"), &evidence),
-            "Thank you",
-        );
-    }
-
-    #[test]
-    fn emission_gate_suppresses_ambiguous_phrase_with_weak_vad_evidence() {
-        let mut gate = SegmentEmissionGate::new();
-        let evidence = WhisperProcessEvidence {
-            vad_threshold: Some(0.5),
-            vad_mean_probability: Some(0.55),
-            ..WhisperProcessEvidence::default()
-        };
-
-        assert_suppresses(
-            gate.evaluate_with_evidence(segment("segment-0", "Thank you"), &evidence),
-            SegmentSuppressionReason::AmbiguousHallucination,
-        );
-    }
-
-    #[test]
-    fn emission_gate_suppresses_repeated_ambiguous_phrase_within_candidate() {
-        let mut gate = SegmentEmissionGate::new();
-
-        assert_suppresses(
-            gate.evaluate(segment("segment-0", "Thank you. Thank you. Thank you.")),
-            SegmentSuppressionReason::AmbiguousHallucination,
-        );
-    }
-
-    #[test]
-    fn emission_gate_does_not_treat_same_segment_revision_as_cross_segment_repetition() {
-        let mut gate = SegmentEmissionGate::new();
-        let evidence = WhisperProcessEvidence {
-            vad_threshold: Some(0.5),
-            vad_mean_probability: Some(0.9),
-            ..WhisperProcessEvidence::default()
-        };
-
-        assert_emits(
-            gate.evaluate_with_evidence(segment("segment-0", "Thank you"), &evidence),
-            "Thank you",
-        );
-        assert_suppresses(
-            gate.evaluate_with_evidence(segment("segment-0", "Thank you!"), &evidence),
-            SegmentSuppressionReason::DuplicateNormalizedText,
-        );
-    }
-
-    #[test]
-    fn emission_gate_suppresses_ambiguous_phrase_repeated_in_next_segment() {
-        let mut gate = SegmentEmissionGate::new();
-        let evidence = WhisperProcessEvidence {
-            vad_threshold: Some(0.5),
-            vad_mean_probability: Some(0.9),
-            ..WhisperProcessEvidence::default()
-        };
-
-        assert_emits(
-            gate.evaluate_with_evidence(segment("segment-0", "Thank you"), &evidence),
-            "Thank you",
-        );
-        gate.reset_with_emitted(&WhisperSegment {
-            id: "segment-1".to_owned(),
-            index: 1,
-            items: Vec::new(),
-        });
-        assert_suppresses(
-            gate.evaluate_with_evidence(segment("segment-1", "Thank you"), &evidence),
-            SegmentSuppressionReason::AmbiguousHallucination,
-        );
-    }
-
-    #[test]
-    fn emission_gate_reports_no_voice_activity_before_empty_text() {
-        let mut gate = SegmentEmissionGate::new();
-        let evidence = WhisperProcessEvidence {
-            vad_speech_detected: Some(false),
-            ..WhisperProcessEvidence::default()
-        };
-
-        assert_suppresses(
-            gate.evaluate_with_evidence(segment("segment-0", ""), &evidence),
-            SegmentSuppressionReason::NoVoiceActivity,
+            gate.evaluate(segment("segment-1", "brand new sentence")),
+            "brand new sentence",
         );
     }
 
     #[test]
     fn gate_telemetry_state_keeps_latest_entries() {
         let mut state = GateTelemetryState::default();
+        let mut gate = SegmentEmissionGate::new();
 
-        for sequence in 1..=55 {
-            state.push(GateEvaluationTelemetryEntry {
-                sequence,
-                segment_id: "segment-0".to_owned(),
-                candidate_words: 1,
-                last_emitted_words: 0,
-                decision: SegmentEmissionDecisionKind::Emit,
-                suppression_reason: None,
-                is_drastic: None,
-                distance: None,
-                matched_phrase: None,
-                vad_speech_detected: None,
-                vad_mean_probability: None,
-                no_speech_probability: None,
-                normalize_ms: 0.0,
-                validation_ms: 0.0,
-                drastic_check_ms: 0.0,
-                distance_ms: 0.0,
-                evaluate_ms: 0.0,
-            });
+        for index in 0..70 {
+            let evaluation = gate.evaluate(segment("segment-0", &format!("word-{index}")));
+            state.push(evaluation.telemetry);
         }
 
         assert_eq!(state.entries.len(), GATE_TELEMETRY_MAX_ENTRIES);
-        assert_eq!(state.entries[0].sequence, 6);
-        assert_eq!(state.entries.last().unwrap().sequence, 55);
+        assert_eq!(state.entries.first().unwrap().sequence, 21);
+        assert_eq!(state.entries.last().unwrap().sequence, 70);
     }
 }

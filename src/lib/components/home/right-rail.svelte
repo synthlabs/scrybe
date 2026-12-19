@@ -68,7 +68,6 @@
     ]);
 
     let has_inference = $derived(audio_metrics.obj.inference_sample_count > 0);
-    let has_vad = $derived(audio_metrics.obj.vad_total_evaluations > 0);
 
     let audio_stats = $derived([
         {
@@ -83,21 +82,6 @@
             label: msgs.home_rail_rms(),
             help: msgs.home_help_rms(),
             value: format_rms(audio_metrics.obj.input_rms),
-        },
-        {
-            label: msgs.home_rail_vad(),
-            help: msgs.home_help_vad(),
-            value: format_metric_ms(audio_metrics.obj.last_vad_ms, !has_vad),
-        },
-        {
-            label: msgs.home_rail_vad_skip_rate(),
-            help: msgs.home_help_vad_skip_rate(),
-            value: format_percent(audio_metrics.obj.vad_skip_rate, !has_vad),
-        },
-        {
-            label: msgs.home_rail_vad_speech_ratio(),
-            help: msgs.home_help_vad_speech_ratio(),
-            value: format_percent(audio_metrics.obj.vad_speech_ratio, !has_vad),
         },
     ]);
 
@@ -242,7 +226,8 @@
     }
 
     function format_rms(value: number | null) {
-        if (value === null || !Number.isFinite(value) || value <= 0) return "0.000";
+        if (value === null || !Number.isFinite(value) || value <= 0)
+            return "0.000";
         return value < 1 ? value.toFixed(3) : value.toFixed(2);
     }
 
@@ -269,12 +254,6 @@
                 return msgs.home_rail_gate_reason_duplicate();
             case "PendingDrasticChange":
                 return msgs.home_rail_gate_reason_drastic();
-            case "NoVoiceActivity":
-                return msgs.home_rail_gate_reason_no_voice();
-            case "KnownHallucination":
-                return msgs.home_rail_gate_reason_known_hallucination();
-            case "AmbiguousHallucination":
-                return msgs.home_rail_gate_reason_ambiguous_hallucination();
             default:
                 return msgs.home_rail_gate_suppress();
         }

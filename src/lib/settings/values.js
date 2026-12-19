@@ -5,8 +5,7 @@ export function settingsValues(state) {
     return structuredClone({
         current_device: state.current_device,
         audio_segment_size: state.audio_segment_size,
-        whisper_params: state.whisper_params,
-        advanced_settings: state.advanced_settings,
+        transcription_settings: state.transcription_settings,
     });
 }
 
@@ -37,20 +36,21 @@ function mergeFields(draft, baseline, saved) {
 
 /** @param {Values} draft @param {Values} baseline @param {Values} saved @returns {Values} */
 export function reconcileValues(draft, baseline, saved) {
+    const mergedStreaming = mergeFields(
+        draft.transcription_settings,
+        baseline.transcription_settings,
+        saved.transcription_settings,
+    );
     return {
         ...mergeFields(draft, baseline, saved),
-        whisper_params: {
-            toggles: mergeFields(
-                draft.whisper_params.toggles,
-                baseline.whisper_params.toggles,
-                saved.whisper_params.toggles,
+        transcription_settings: {
+            ...mergedStreaming,
+            endpoint: mergeFields(
+                draft.transcription_settings.endpoint,
+                baseline.transcription_settings.endpoint,
+                saved.transcription_settings.endpoint,
             ),
         },
-        advanced_settings: mergeFields(
-            draft.advanced_settings,
-            baseline.advanced_settings,
-            saved.advanced_settings,
-        ),
     };
 }
 
@@ -59,8 +59,9 @@ export function resetAdvanced(draft, defaults) {
     return {
         ...structuredClone(draft),
         audio_segment_size: defaults.audio_segment_size,
-        whisper_params: structuredClone(defaults.whisper_params),
-        advanced_settings: structuredClone(defaults.advanced_settings),
+        transcription_settings: structuredClone(
+            defaults.transcription_settings,
+        ),
     };
 }
 
@@ -73,5 +74,10 @@ export function matchesSettings(query, ...terms) {
 
 /** @param {string} path */
 export function modelFilename(path) {
-    return path.split(/[\\/]/).at(-1) || "";
+    return (
+        path
+            .replace(/[\\/]+$/, "")
+            .split(/[\\/]/)
+            .at(-1) || ""
+    );
 }

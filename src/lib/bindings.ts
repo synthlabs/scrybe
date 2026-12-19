@@ -25,10 +25,6 @@ export const commands = {
         ),
     listModelPresets: (options?: InvokeOptions) =>
         __TAURI_INVOKE<ModelPreset[]>("list_model_presets", undefined, options),
-    downloadModelPreset: (presetId: string, options?: InvokeOptions) =>
-        typedError<string, string>(
-            __TAURI_INVOKE("download_model_preset", { presetId }, options),
-        ),
     applySettings: (
         request: SettingsRequest_Deserialize,
         options?: InvokeOptions,
@@ -98,19 +94,6 @@ export const commands = {
 };
 
 /* Types */
-export type AdvancedSettings =
-    AdvancedSettings_Serialize | AdvancedSettings_Deserialize;
-
-export type AdvancedSettings_Deserialize = {
-    hallucination_protection_enabled?: boolean;
-    vad_sensitivity?: VadSensitivity;
-};
-
-export type AdvancedSettings_Serialize = {
-    hallucination_protection_enabled: boolean;
-    vad_sensitivity: VadSensitivity;
-};
-
 export type AppState = AppState_Serialize | AppState_Deserialize;
 
 export type AppState_Deserialize = {
@@ -121,8 +104,7 @@ export type AppState_Deserialize = {
     sidebar_open?: boolean;
     overlay_config?: OverlayConfig_Deserialize;
     home_right_rail?: HomeRightRailSettings_Deserialize;
-    whisper_params?: WhisperParams_Deserialize;
-    advanced_settings?: AdvancedSettings_Deserialize;
+    transcription_settings?: StreamingConfig_Deserialize;
 };
 
 export type AppState_Serialize = {
@@ -133,9 +115,27 @@ export type AppState_Serialize = {
     sidebar_open: boolean;
     overlay_config: OverlayConfig_Serialize;
     home_right_rail: HomeRightRailSettings_Serialize;
-    whisper_params: WhisperParams_Serialize;
-    advanced_settings: AdvancedSettings_Serialize;
+    transcription_settings: StreamingConfig_Serialize;
 };
+
+export type AsrRuntimeState =
+    AsrRuntimeState_Serialize | AsrRuntimeState_Deserialize;
+
+export type AsrRuntimeState_Deserialize = {
+    status?: AsrRuntimeStatus;
+    provider?: string;
+    model_name?: string;
+    reason?: string;
+};
+
+export type AsrRuntimeState_Serialize = {
+    status: AsrRuntimeStatus;
+    provider: string;
+    model_name: string;
+    reason: string;
+};
+
+export type AsrRuntimeStatus = "unconfigured" | "ready" | "unavailable";
 
 export type AudioCaptureFailure = {
     run_id: string;
@@ -212,11 +212,6 @@ export type AudioMetricsState_Deserialize = {
     gate_total_evaluations?: number;
     gate_total_emits?: number;
     gate_emit_rate?: number | null;
-    last_vad_ms?: number | null;
-    vad_total_evaluations?: number;
-    vad_total_skips?: number;
-    vad_skip_rate?: number | null;
-    vad_speech_ratio?: number | null;
 };
 
 export type AudioMetricsState_Serialize = {
@@ -231,17 +226,28 @@ export type AudioMetricsState_Serialize = {
     gate_total_evaluations: number;
     gate_total_emits: number;
     gate_emit_rate: number | null;
-    last_vad_ms: number | null;
-    vad_total_evaluations: number;
-    vad_total_skips: number;
-    vad_skip_rate: number | null;
-    vad_speech_ratio: number | null;
 };
 
 export type AudioSourceKind = "input" | "output";
 
 /**  Controls whether updates are sent as adaptive deltas or full snapshots. */
 export type DeliveryMode = "delta" | "snapshot";
+
+export type EndpointRules = EndpointRules_Serialize | EndpointRules_Deserialize;
+
+export type EndpointRules_Deserialize = {
+    enabled?: boolean;
+    rule1_min_trailing_silence?: number | null;
+    rule2_min_trailing_silence?: number | null;
+    rule3_min_utterance_length?: number | null;
+};
+
+export type EndpointRules_Serialize = {
+    enabled: boolean;
+    rule1_min_trailing_silence: number | null;
+    rule2_min_trailing_silence: number | null;
+    rule3_min_utterance_length: number | null;
+};
 
 export type GateEvaluationTelemetryEntry =
     | GateEvaluationTelemetryEntry_Serialize
@@ -256,10 +262,6 @@ export type GateEvaluationTelemetryEntry_Deserialize = {
     suppression_reason?: SegmentSuppressionReason | null;
     is_drastic?: boolean | null;
     distance?: number | null;
-    matched_phrase?: string | null;
-    vad_speech_detected?: boolean | null;
-    vad_mean_probability?: number | null;
-    no_speech_probability?: number | null;
     normalize_ms: number | null;
     validation_ms: number | null;
     drastic_check_ms: number | null;
@@ -276,10 +278,6 @@ export type GateEvaluationTelemetryEntry_Serialize = {
     suppression_reason: SegmentSuppressionReason | null;
     is_drastic: boolean | null;
     distance: number | null;
-    matched_phrase: string | null;
-    vad_speech_detected: boolean | null;
-    vad_mean_probability: number | null;
-    no_speech_probability: number | null;
     normalize_ms: number | null;
     validation_ms: number | null;
     drastic_check_ms: number | null;
@@ -324,8 +322,7 @@ export type InternalState_Deserialize = {
     audio_step_size?: number;
     version?: string;
     name?: string;
-    runtime_dependency?: RuntimeDependencyState_Deserialize;
-    vad_runtime?: VadRuntimeState_Deserialize;
+    asr_runtime?: AsrRuntimeState_Deserialize;
 };
 
 export type InternalState_Serialize = {
@@ -335,8 +332,7 @@ export type InternalState_Serialize = {
     audio_step_size: number;
     version: string;
     name: string;
-    runtime_dependency: RuntimeDependencyState_Serialize;
-    vad_runtime: VadRuntimeState_Serialize;
+    asr_runtime: AsrRuntimeState_Serialize;
 };
 
 /**  RFC 6902 JSON Patch operation using RFC 6901 JSON Pointer paths. */
@@ -371,8 +367,7 @@ export type ModelPreset = {
     auto_selectable: boolean;
 };
 
-export type ModelSelection =
-    { kind: "preset"; id: string } | { kind: "file"; path: string };
+export type ModelSelection = { kind: "directory"; path: string };
 
 export type OverlayAnchor =
     | "top_left"
@@ -476,35 +471,10 @@ export type OverlayTestState_Serialize = {
     revision: number;
 };
 
-export type RuntimeDependencyState =
-    RuntimeDependencyState_Serialize | RuntimeDependencyState_Deserialize;
-
-export type RuntimeDependencyState_Deserialize = {
-    status?: RuntimeDependencyStatus;
-    has_nvidia_gpu?: boolean;
-    reason?: string;
-    action_url?: string | null;
-};
-
-export type RuntimeDependencyState_Serialize = {
-    status: RuntimeDependencyStatus;
-    has_nvidia_gpu: boolean;
-    reason: string;
-    action_url: string | null;
-};
-
-export type RuntimeDependencyStatus =
-    "unknown" | "ready_gpu" | "ready_cpu_fallback" | "unavailable";
-
 export type SegmentEmissionDecisionKind = "Emit" | "Suppress";
 
 export type SegmentSuppressionReason =
-    | "Empty"
-    | "NoVoiceActivity"
-    | "KnownHallucination"
-    | "AmbiguousHallucination"
-    | "DuplicateNormalizedText"
-    | "PendingDrasticChange";
+    "Empty" | "DuplicateNormalizedText" | "PendingDrasticChange";
 
 export type SessionError = {
     run_id: string;
@@ -575,15 +545,13 @@ export type SettingsValues =
 export type SettingsValues_Deserialize = {
     current_device: AudioDevice_Deserialize;
     audio_segment_size: number;
-    whisper_params: WhisperParams_Deserialize;
-    advanced_settings: AdvancedSettings_Deserialize;
+    transcription_settings: StreamingConfig_Deserialize;
 };
 
 export type SettingsValues_Serialize = {
     current_device: AudioDevice_Serialize;
     audio_segment_size: number;
-    whisper_params: WhisperParams_Serialize;
-    advanced_settings: AdvancedSettings_Serialize;
+    transcription_settings: StreamingConfig_Serialize;
 };
 
 export type StartupPhase =
@@ -618,6 +586,25 @@ export type StateUpdate_Serialize = {
     subscriberId?: string;
 };
 
+export type StreamingConfig =
+    StreamingConfig_Serialize | StreamingConfig_Deserialize;
+
+export type StreamingConfig_Deserialize = {
+    chunk_ms?: number;
+    num_threads?: number;
+    provider?: string;
+    prime_silence_ms?: number;
+    endpoint?: EndpointRules_Deserialize;
+};
+
+export type StreamingConfig_Serialize = {
+    chunk_ms: number;
+    num_threads: number;
+    provider: string;
+    prime_silence_ms: number;
+    endpoint: EndpointRules_Serialize;
+};
+
 /**  Structured error returned by sync commands and fallible `StateSyncer` methods. */
 export type SyncError =
     | { code: "unknownKey"; message: string }
@@ -637,6 +624,40 @@ export type SyncMessage =
           revision: number | null;
           patch: JsonPatchOp[];
       };
+
+export type TranscriptItem =
+    TranscriptItem_Serialize | TranscriptItem_Deserialize;
+
+export type TranscriptItem_Deserialize = {
+    index?: number;
+    start_time?: number;
+    end_time?: number;
+    text?: string;
+    detected_language?: string | null;
+};
+
+export type TranscriptItem_Serialize = {
+    index: number;
+    start_time: number;
+    end_time: number;
+    text: string;
+    detected_language: string | null;
+};
+
+export type TranscriptSegment =
+    TranscriptSegment_Serialize | TranscriptSegment_Deserialize;
+
+export type TranscriptSegment_Deserialize = {
+    id?: string;
+    index?: number;
+    items?: TranscriptItem_Deserialize[];
+};
+
+export type TranscriptSegment_Serialize = {
+    id: string;
+    index: number;
+    items: TranscriptItem_Serialize[];
+};
 
 /**  Structured outcome returned by `update_state` and `StateSyncer::update_from_frontend`. */
 export type UpdateOutcome = UpdateOutcome_Serialize | UpdateOutcome_Deserialize;
@@ -661,23 +682,6 @@ export type UpdateOutcome_Serialize =
 export type UpdatePayload =
     | { kind: "full"; value: JsonValue }
     | { kind: "delta"; patch: JsonPatchOp[] };
-
-export type VadRuntimeState =
-    VadRuntimeState_Serialize | VadRuntimeState_Deserialize;
-
-export type VadRuntimeState_Deserialize = {
-    status?: VadRuntimeStatus;
-    reason?: string;
-};
-
-export type VadRuntimeState_Serialize = {
-    status: VadRuntimeStatus;
-    reason: string;
-};
-
-export type VadRuntimeStatus = "unknown" | "ready" | "degraded" | "disabled";
-
-export type VadSensitivity = "sensitive" | "balanced" | "strict";
 
 export type WebsocketRequest =
     WebsocketRequest_Serialize | WebsocketRequest_Deserialize;
@@ -705,72 +709,6 @@ export type WebsocketResponse_Serialize = {
     kind: string;
     data: string;
     is_error: boolean;
-};
-
-export type WhisperParams = WhisperParams_Serialize | WhisperParams_Deserialize;
-
-export type WhisperParams_Deserialize = {
-    toggles?: WhisperToggles_Deserialize;
-};
-
-export type WhisperParams_Serialize = {
-    toggles: WhisperToggles_Serialize;
-};
-
-export type WhisperSegment =
-    WhisperSegment_Serialize | WhisperSegment_Deserialize;
-
-export type WhisperSegment_Deserialize = {
-    id?: string;
-    index?: number;
-    items?: WhisperText_Deserialize[];
-};
-
-export type WhisperSegment_Serialize = {
-    id: string;
-    index: number;
-    items: WhisperText_Serialize[];
-};
-
-export type WhisperText = WhisperText_Serialize | WhisperText_Deserialize;
-
-export type WhisperText_Deserialize = {
-    index?: number;
-    start_time?: number;
-    end_time?: number;
-    text?: string;
-    detected_language?: string | null;
-};
-
-export type WhisperText_Serialize = {
-    index: number;
-    start_time: number;
-    end_time: number;
-    text: string;
-    detected_language: string | null;
-};
-
-export type WhisperToggles =
-    WhisperToggles_Serialize | WhisperToggles_Deserialize;
-
-export type WhisperToggles_Deserialize = {
-    suppress_blanks?: boolean;
-    print_special?: boolean;
-    print_progress?: boolean;
-    token_timestamps?: boolean;
-    single_segment?: boolean;
-    split_on_word?: boolean;
-    tdrz_enable?: boolean;
-};
-
-export type WhisperToggles_Serialize = {
-    suppress_blanks: boolean;
-    print_special: boolean;
-    print_progress: boolean;
-    token_timestamps: boolean;
-    single_segment: boolean;
-    split_on_word: boolean;
-    tdrz_enable: boolean;
 };
 
 /* Tauri Specta runtime */

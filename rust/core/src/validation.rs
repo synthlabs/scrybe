@@ -4,8 +4,8 @@ use anyhow::{anyhow, Context};
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    asr::TranscriptItem,
     audio::{mono_from_interleaved, resample_audio, WHISPER_SAMPLE_RATE},
-    whisper::{WhisperParams, WhisperText},
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -27,7 +27,6 @@ pub struct AudioMetadata {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ExpectedTranscript {
-    pub params: WhisperParams,
     pub normalized_text: String,
     pub max_word_error_rate: f32,
     pub min_segments: usize,
@@ -37,7 +36,6 @@ pub struct ExpectedTranscript {
 impl Default for ExpectedTranscript {
     fn default() -> Self {
         Self {
-            params: WhisperParams::default(),
             normalized_text: String::new(),
             max_word_error_rate: 0.35,
             min_segments: 1,
@@ -49,8 +47,7 @@ impl Default for ExpectedTranscript {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ValidationReport {
     pub audio: AudioMetadata,
-    pub params: WhisperParams,
-    pub items: Vec<WhisperText>,
+    pub items: Vec<TranscriptItem>,
     pub text: String,
     pub normalized_text: String,
     pub comparison: Option<TranscriptComparison>,
@@ -145,8 +142,7 @@ pub fn write_json(path: impl AsRef<Path>, value: &impl Serialize) -> Result<(), 
 
 pub fn build_report(
     audio: AudioMetadata,
-    params: WhisperParams,
-    items: Vec<WhisperText>,
+    items: Vec<TranscriptItem>,
     expected: Option<&ExpectedTranscript>,
 ) -> ValidationReport {
     let text = items
@@ -160,7 +156,6 @@ pub fn build_report(
 
     ValidationReport {
         audio,
-        params,
         items,
         text,
         normalized_text,

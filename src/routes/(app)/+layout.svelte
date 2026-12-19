@@ -14,7 +14,7 @@
     import { listen, type UnlistenFn } from "@tauri-apps/api/event";
     import {
         commands,
-        type WhisperSegment_Serialize as WhisperSegment,
+        type TranscriptSegment_Serialize as TranscriptSegment,
         type AudioCaptureFailure,
         type SessionReset,
     } from "$lib/bindings";
@@ -93,7 +93,7 @@
             unsub_audio();
             return;
         }
-        unsub_segment = await listen<WhisperSegment>(
+        unsub_segment = await listen<TranscriptSegment>(
             "segment_update",
             (event) => {
                 session.add_segment(event.payload);

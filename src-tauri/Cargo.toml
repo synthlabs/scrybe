@@ -14,7 +14,6 @@ anyhow = "1.0"
 color-eyre = "0.6.3"
 eyre = "0.6.12"
 futures = "0.3.31"
-hf-hub = { version = "1.0.0", features = ["blocking"] }
 log = "0.4"
 mime_guess = "2.0"
 rust-embed = "8.5.0"
@@ -37,15 +36,11 @@ warp = { version = "0.4.4", features = ["server", "websocket"] }
 [dependencies.inbound]
 path = "../utils/rust/inbound"
 [dependencies.scrybe_core]
-features = ["whisper-runtime"]
+features = ["asr-runtime"]
 path = "../rust/core"
 [dependencies.serde]
 features = ["derive"]
 version = "1"
-[dependencies.sysinfo]
-default-features = false
-features = ["system"]
-version = "0.40.5"
 [dependencies.synth-tauri-runtime]
 path = "../utils/rust/synth-tauri-runtime"
 [dependencies.tauri]
@@ -72,7 +67,6 @@ name = "gen_bindings"
 required-features = ["gen_bindings"]
 
 [features]
-cuda = ["scrybe_core/cuda"]
 gen_bindings = []
 session-test-hooks = []
 
@@ -94,14 +88,8 @@ version = "0.2.16"
 [target."cfg(target_os = \"macos\")".dependencies]
 objc2 = "0.6.4"
 objc2-app-kit = "0.3.2"
-[target."cfg(target_os = \"macos\")".dependencies.scrybe_core]
-features = ["coreml", "metal"]
-path = "../rust/core"
 [target."cfg(target_os = \"windows\")"]
 [target."cfg(target_os = \"windows\")".dependencies]
-[target."cfg(target_os = \"windows\")".dependencies.scrybe_core]
-features = ["cuda"]
-path = "../rust/core"
 [target."cfg(target_os = \"windows\")".dependencies.windows]
-features = ["Win32_Graphics_Dwm", "Win32_Graphics_Dxgi", "Win32_Foundation"]
+features = ["Win32_Graphics_Dwm", "Win32_Foundation"]
 version = "0.101.0"

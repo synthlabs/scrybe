@@ -1,15 +1,16 @@
 mod overlay;
-use hf_hub::{HFClientSync, HFError};
 use overlay::{start_overlay_test, stop_overlay_test, update_overlay_test, OverlayTestState};
 use rust_embed::RustEmbed;
 use scrybe_core::{
+    asr::{
+        ModelPackSpec, SherpaStreamingEngine, StreamingConfig, TranscriptItem, TranscriptSegment,
+    },
     audio::{self, AudioError, AudioManager},
     devices::AudioDeviceOption,
     metrics::{rms_level, AudioMetricsState, InferenceTimingStats},
     segments::{
         GateTelemetryState, SegmentAccumulator, SegmentEmissionDecision, SegmentEmissionGate,
     },
-    whisper::{HallucinationProtectionConfig, WhisperManager},
 };
 use serde::{Deserialize, Serialize};
 #[cfg(any(debug_assertions, feature = "gen_bindings"))]
@@ -34,7 +35,6 @@ use warp::Filter;
 use ws::WebsocketManager;
 
 mod internal;
-mod model_selection;
 mod session;
 use session::{
     RunControl, SessionError, SessionErrorKind, SessionRequest, SessionReset, SessionRuntime,
@@ -45,121 +45,54 @@ use settings::{apply_settings, SettingsRuntime, SettingsValues};
 mod types;
 mod ws;
 
-const DEFAULT_AUDIO_STEP_SIZE: u64 = 500; //ms
-type SharedWhisperManager = Arc<Mutex<Option<WhisperManager>>>;
-const NVIDIA_DRIVER_DOWNLOAD_URL: &str = "https://www.nvidia.com/Download/index.aspx";
-const VAD_MODEL_REPO: &str = "ggml-org/whisper-vad";
-const VAD_MODEL_FILENAME: &str = "ggml-silero-v6.2.0.bin";
-
-#[derive(Clone, Debug, Deserialize, Serialize, specta::Type)]
-#[serde(rename_all = "snake_case")]
-enum RuntimeDependencyStatus {
-    Unknown,
-    ReadyGpu,
-    ReadyCpuFallback,
-    Unavailable,
-}
-
-impl Default for RuntimeDependencyStatus {
-    fn default() -> Self {
-        Self::Unknown
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, specta::Type)]
-#[serde(default)]
-struct RuntimeDependencyState {
-    status: RuntimeDependencyStatus,
-    has_nvidia_gpu: bool,
-    reason: String,
-    action_url: Option<String>,
-}
-
-impl Default for RuntimeDependencyState {
-    fn default() -> Self {
-        Self {
-            status: RuntimeDependencyStatus::Unknown,
-            has_nvidia_gpu: false,
-            reason: "".to_owned(),
-            action_url: None,
-        }
-    }
-}
-
-impl RuntimeDependencyState {
-    fn ready_gpu(has_nvidia_gpu: bool) -> Self {
-        Self {
-            status: RuntimeDependencyStatus::ReadyGpu,
-            has_nvidia_gpu,
-            reason: "".to_owned(),
-            action_url: None,
-        }
-    }
-
-    fn ready_cpu_fallback(has_nvidia_gpu: bool, reason: String) -> Self {
-        Self {
-            status: RuntimeDependencyStatus::ReadyCpuFallback,
-            has_nvidia_gpu,
-            reason,
-            action_url: has_nvidia_gpu.then(|| NVIDIA_DRIVER_DOWNLOAD_URL.to_owned()),
-        }
-    }
-
-    fn unavailable(has_nvidia_gpu: bool, reason: String) -> Self {
-        Self {
-            status: RuntimeDependencyStatus::Unavailable,
-            has_nvidia_gpu,
-            reason,
-            action_url: has_nvidia_gpu.then(|| NVIDIA_DRIVER_DOWNLOAD_URL.to_owned()),
-        }
-    }
-}
+const DEFAULT_AUDIO_STEP_SIZE: u64 = 80; // ms
+type SharedAsrEngine = Arc<Mutex<Option<SherpaStreamingEngine>>>;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "snake_case")]
-enum VadRuntimeStatus {
+pub(crate) enum AsrRuntimeStatus {
     #[default]
-    Unknown,
+    Unconfigured,
     Ready,
-    Degraded,
-    Disabled,
+    Unavailable,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, specta::Type)]
 #[serde(default)]
-struct VadRuntimeState {
-    status: VadRuntimeStatus,
-    reason: String,
+pub(crate) struct AsrRuntimeState {
+    pub status: AsrRuntimeStatus,
+    pub provider: String,
+    pub model_name: String,
+    pub reason: String,
 }
 
-impl VadRuntimeState {
-    fn ready() -> Self {
+impl AsrRuntimeState {
+    pub(crate) fn unconfigured() -> Self {
         Self {
-            status: VadRuntimeStatus::Ready,
+            status: AsrRuntimeStatus::Unconfigured,
+            provider: String::new(),
+            model_name: String::new(),
             reason: String::new(),
         }
     }
 
-    fn degraded(reason: impl Into<String>) -> Self {
+    pub(crate) fn ready(provider: impl Into<String>, model_name: impl Into<String>) -> Self {
         Self {
-            status: VadRuntimeStatus::Degraded,
+            status: AsrRuntimeStatus::Ready,
+            provider: provider.into(),
+            model_name: model_name.into(),
+            reason: String::new(),
+        }
+    }
+
+    pub(crate) fn unavailable(reason: impl Into<String>) -> Self {
+        Self {
+            status: AsrRuntimeStatus::Unavailable,
+            provider: String::new(),
+            model_name: String::new(),
             reason: reason.into(),
         }
     }
-
-    fn disabled() -> Self {
-        Self {
-            status: VadRuntimeStatus::Disabled,
-            reason: String::new(),
-        }
-    }
-}
-
-#[derive(Debug)]
-struct WhisperSetupResult {
-    model_path: String,
-    runtime_dependency: RuntimeDependencyState,
-    vad_runtime: VadRuntimeState,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, specta::Type)]
@@ -171,8 +104,7 @@ struct InternalState {
     audio_step_size: u64,
     version: String,
     name: String,
-    runtime_dependency: RuntimeDependencyState,
-    vad_runtime: VadRuntimeState,
+    asr_runtime: AsrRuntimeState,
 }
 
 impl Default for InternalState {
@@ -184,8 +116,7 @@ impl Default for InternalState {
             audio_step_size: DEFAULT_AUDIO_STEP_SIZE,
             version: "".to_owned(),
             name: "".to_owned(),
-            runtime_dependency: RuntimeDependencyState::default(),
-            vad_runtime: VadRuntimeState::default(),
+            asr_runtime: AsrRuntimeState::default(),
         }
     }
 }
@@ -231,51 +162,6 @@ struct AudioCaptureFailure {
     run_id: String,
     device_id: String,
     error: AudioError,
-}
-
-#[cfg(target_os = "windows")]
-fn has_nvidia_gpu() -> bool {
-    use windows::Win32::Graphics::Dxgi::{
-        CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE,
-    };
-
-    let factory = match unsafe { CreateDXGIFactory1::<IDXGIFactory1>() } {
-        Ok(factory) => factory,
-        Err(err) => {
-            debug!("unable to enumerate DXGI adapters: {}", err);
-            return false;
-        }
-    };
-
-    let mut index = 0;
-    loop {
-        let adapter = match unsafe { factory.EnumAdapters1(index) } {
-            Ok(adapter) => adapter,
-            Err(_) => return false,
-        };
-
-        if let Ok(desc) = unsafe { adapter.GetDesc1() } {
-            let is_software = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0;
-            if !is_software && desc.VendorId == 0x10DE {
-                return true;
-            }
-        }
-
-        index += 1;
-    }
-}
-
-#[cfg(not(target_os = "windows"))]
-fn has_nvidia_gpu() -> bool {
-    false
-}
-
-fn accelerated_backend_available(has_nvidia_gpu: bool) -> bool {
-    if cfg!(target_os = "macos") {
-        true
-    } else {
-        has_nvidia_gpu
-    }
 }
 
 #[derive(RustEmbed)]
@@ -339,12 +225,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .dangerously_cast_bigints_to_number()
         .typ::<InternalState>()
         .typ::<OverlayTestState>()
-        .typ::<RuntimeDependencyState>()
-        .typ::<RuntimeDependencyStatus>()
-        .typ::<VadRuntimeState>()
-        .typ::<VadRuntimeStatus>()
+        .typ::<AsrRuntimeState>()
+        .typ::<AsrRuntimeStatus>()
         .typ::<types::AppState>()
-        .typ::<types::AdvancedSettings>()
         .typ::<types::HomeRightRailSettings>()
         .typ::<types::OverlayConfig>()
         .typ::<types::OverlayCanvas>()
@@ -356,10 +239,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<types::WebsocketResponse>()
         .typ::<types::ModelPreset>()
         .typ::<settings::SettingsApplyPhase>()
-        .typ::<scrybe_core::whisper::WhisperParams>()
-        .typ::<scrybe_core::whisper::WhisperToggles>()
-        .typ::<scrybe_core::whisper::VadSensitivity>()
-        .typ::<scrybe_core::whisper::WhisperSegment>()
+        .typ::<scrybe_core::asr::StreamingConfig>()
+        .typ::<scrybe_core::asr::EndpointRules>()
+        .typ::<scrybe_core::asr::TranscriptItem>()
+        .typ::<scrybe_core::asr::TranscriptSegment>()
         .typ::<AudioMetricsState>()
         .typ::<AudioCaptureFailure>()
         .typ::<scrybe_core::segments::GateTelemetryState>()
@@ -373,7 +256,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             get_transcribe_running,
             get_audio_devices,
             list_model_presets,
-            download_model_preset,
             apply_settings,
             emit_state,
             sync_commands::subscribe_state,
@@ -524,20 +406,6 @@ fn list_model_presets() -> Vec<types::ModelPreset> {
 
 #[tauri::command]
 #[specta::specta]
-async fn download_model_preset(preset_id: String) -> Result<String, String> {
-    let preset = types::model_presets()
-        .into_iter()
-        .find(|p| p.id == preset_id)
-        .ok_or_else(|| format!("unknown preset: {}", preset_id))?;
-
-    tauri::async_runtime::spawn_blocking(move || download_preset_file(&preset))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-#[specta::specta]
 fn get_transcribe_running(
     state_syncer: tauri::State<'_, tauri_svelte_synced_store::StateSyncer>,
 ) -> bool {
@@ -598,7 +466,7 @@ fn broadcast_session_event(app: &AppHandle, response: types::WebsocketResponse) 
     }
 }
 
-fn publish_segment(app: &AppHandle, segment: &scrybe_core::whisper::WhisperSegment) {
+fn publish_segment(app: &AppHandle, segment: &TranscriptSegment) {
     let _ = app.emit("segment_update", segment);
     broadcast_session_event(
         app,
@@ -764,7 +632,7 @@ async fn launch_transcription(
             return;
         }
         let available = {
-            let manager = app.state::<SharedWhisperManager>();
+            let manager = app.state::<SharedAsrEngine>();
             let available = match manager.try_lock() {
                 Ok(guard) => Some(guard.is_some()),
                 Err(std::sync::TryLockError::WouldBlock) => None,
@@ -816,7 +684,7 @@ fn transcribe(
         syncer: state_syncer_ref.clone(),
         run: run.clone(),
     };
-    let wm_state_ref = app_handle_ref.state::<SharedWhisperManager>();
+    let engine_state_ref = app_handle_ref.state::<SharedAsrEngine>();
     let runtime = app_handle_ref.state::<SessionRuntime>();
     let writer: Arc<Mutex<Vec<f32>>> = Arc::new(Mutex::new(Vec::new()));
     let failure_app = app_handle_ref.clone();
@@ -888,6 +756,21 @@ fn transcribe(
         return;
     }
 
+    {
+        let mut engine_guard = engine_state_ref.lock().unwrap();
+        let Some(engine) = engine_guard.as_mut() else {
+            drop(engine_guard);
+            runtime.fail(
+                &run,
+                SessionErrorKind::Unavailable,
+                "The transcription model is unavailable. Check Settings.",
+                |_| publish_stopped(&state_syncer_ref),
+            );
+            return;
+        };
+        engine.reset_stream();
+    }
+
     let mut segment_accumulator = SegmentAccumulator::new(
         Uuid::new_v4().to_string(),
         Duration::from_secs(
@@ -897,75 +780,46 @@ fn transcribe(
         ),
     );
     let mut segment_emission_gate = SegmentEmissionGate::new();
-    let mut segment_start_time = SystemTime::now();
-    let mut samples: Vec<f32> = Vec::new();
+    let session_start_time = Instant::now();
+    let mut segment_start_time = Instant::now();
+    let mut segment_start_offset_ms: i64 = 0;
     let mut audio_metrics = AudioMetricsState::default();
     let mut inference_timing_stats = InferenceTimingStats::default();
     loop {
         let internal_state_ref = state_syncer_ref.snapshot::<InternalState>("internal_state");
         let app_state_ref = state_syncer_ref.snapshot::<types::AppState>("app_state");
 
-        let whisper_params = app_state_ref.whisper_params.clone();
-        let protection = HallucinationProtectionConfig {
-            enabled: app_state_ref
-                .advanced_settings
-                .hallucination_protection_enabled,
-            sensitivity: app_state_ref.advanced_settings.vad_sensitivity,
-        };
-        debug!(
-            "app state syncing: segment_size={}, whisper_params={:?}",
-            app_state_ref.audio_segment_size, whisper_params
-        );
-        debug!(
-            "internal state syncing: step_size={}, transcribe_running={}",
-            internal_state_ref.audio_step_size, internal_state_ref.transcribe_running
-        );
+        if run.cancelled() {
+            info!("stopping transcription");
+            break;
+        }
+
+        let step_ms = internal_state_ref.audio_step_size.clamp(20, 500);
+        std::thread::sleep(Duration::from_millis(step_ms));
 
         if run.cancelled() {
             info!("stopping transcription");
             break;
         }
 
-        debug!("waiting for {}ms", internal_state_ref.audio_step_size);
-        std::thread::sleep(std::time::Duration::from_millis(
-            internal_state_ref.audio_step_size,
-        ));
-
-        if run.cancelled() {
-            info!("stopping transcription");
-            break;
-        }
-
-        debug!("copying buffer");
-        audio_metrics.input_rms = if let Ok(mut guard) = writer.lock() {
+        let new_samples = if let Ok(mut guard) = writer.lock() {
             let input_rms = rms_level(&guard);
-            debug!(
-                "guard len pre-trim {}, avg threshold {}, rms {}",
-                guard.len(),
-                audio::avg_threshold(&guard),
-                input_rms
-            );
-            let vad_ready = protection.enabled
-                && internal_state_ref.vad_runtime.status == VadRuntimeStatus::Ready;
-            if !vad_ready {
-                audio::trim_silence(&mut guard, 0.01);
-            }
-            debug!("guard len post-trim {}", guard.len());
-            samples.append(&mut guard);
-            input_rms
+            audio_metrics.input_rms = input_rms;
+            std::mem::take(&mut *guard)
         } else {
-            0.0
+            audio_metrics.input_rms = 0.0;
+            Vec::new()
         };
-        audio_metrics.segment_sample_len = samples.len() as u64;
+        audio_metrics.segment_sample_len = audio_metrics
+            .segment_sample_len
+            .saturating_add(new_samples.len() as u64);
 
-        // 8037 normal samples in 500ms
-        if samples.len() > 4000 {
-            debug!("got enough samples, getting whisper manager");
-
-            let mut whisper_manager_ref = wm_state_ref.lock().unwrap();
-            let Some(whisper_manager) = whisper_manager_ref.as_mut() else {
-                error!("whisper manager is unavailable");
-                drop(whisper_manager_ref);
+        let mut hit_endpoint = false;
+        if !new_samples.is_empty() {
+            let mut engine_guard = engine_state_ref.lock().unwrap();
+            let Some(engine) = engine_guard.as_mut() else {
+                error!("asr engine is unavailable");
+                drop(engine_guard);
                 runtime.fail(
                     &run,
                     SessionErrorKind::Unavailable,
@@ -979,292 +833,148 @@ fn transcribe(
             if run.cancelled() {
                 break;
             }
-            let inference_started = Instant::now();
-            let process_result = whisper_manager.process_samples_with_protection_cancellable(
-                samples.clone(),
-                whisper_params,
-                protection,
-                &run.cancelled,
+            let step_result = engine.accept_samples(
+                &new_samples,
+                audio::WHISPER_SAMPLE_RATE,
+                Some(&run.cancelled),
             );
-            drop(whisper_manager_ref);
+            drop(engine_guard);
             if run.cancelled() {
                 break;
             }
-            let process_result = match process_result {
-                Ok(Some(result)) => result,
+            let step = match step_result {
+                Ok(Some(step)) => step,
                 Ok(None) => break,
                 Err(err) => {
-                    inference_timing_stats.record(
-                        inference_started.elapsed().as_secs_f64() * 1000.0,
-                        &mut audio_metrics,
-                    );
-                    error!("ERROR {}", err);
+                    error!("streaming inference error: {}", err);
                     runtime.publish(&run, || {
                         state_syncer_ref.update("audio_metrics", audio_metrics.clone(), true)
                     });
                     continue;
                 }
             };
-            if process_result.evidence.whisper_ran {
-                inference_timing_stats
-                    .record(process_result.evidence.whisper_ms, &mut audio_metrics);
+
+            if step.decode_steps > 0 {
+                inference_timing_stats.record(step.inference_ms, &mut audio_metrics);
             }
-            if process_result.evidence.protection_enabled && process_result.evidence.vad_available {
-                audio_metrics.last_vad_ms = process_result.evidence.vad_ms;
-                audio_metrics.vad_total_evaluations += 1;
-                if process_result.evidence.vad_speech_detected == Some(false) {
-                    audio_metrics.vad_total_skips += 1;
+
+            if !step.text.is_empty() {
+                let elapsed_ms = session_start_time.elapsed().as_millis() as i64;
+                let current_segment = segment_accumulator.replace_items(vec![TranscriptItem {
+                    index: 0,
+                    start_time: segment_start_offset_ms,
+                    end_time: elapsed_ms,
+                    text: step.text,
+                    detected_language: step.detected_language,
+                }]);
+
+                if run.cancelled() {
+                    info!("stopping transcription");
+                    break;
                 }
-                audio_metrics.vad_skip_rate = audio_metrics.vad_total_skips as f64
-                    / audio_metrics.vad_total_evaluations as f64;
-                audio_metrics.vad_speech_ratio =
-                    process_result.evidence.vad_speech_ratio.unwrap_or(0.0) as f64;
-            }
-            if let Some(vad_error) = process_result.evidence.vad_error.as_ref() {
+
+                let evaluation = segment_emission_gate.evaluate(current_segment);
+                let gate_emitted = matches!(evaluation.decision, SegmentEmissionDecision::Emit(_));
+                audio_metrics.gate_total_evaluations += 1;
+                if gate_emitted {
+                    audio_metrics.gate_total_emits += 1;
+                }
+                audio_metrics.gate_emit_rate = audio_metrics.gate_total_emits as f64
+                    / audio_metrics.gate_total_evaluations as f64;
                 runtime.publish(&run, || {
-                    let state = state_syncer_ref.get::<InternalState>("internal_state");
-                    state.lock().unwrap().vad_runtime = VadRuntimeState::degraded(vad_error);
+                    let telemetry_ref =
+                        state_syncer_ref.get::<GateTelemetryState>("gate_telemetry");
+                    let mut telemetry = telemetry_ref.lock().unwrap();
+                    telemetry.push(evaluation.telemetry);
                 });
-            }
 
-            let current_segment = segment_accumulator.replace_items(process_result.items);
-
-            if run.cancelled() {
-                info!("stopping transcription");
-                break;
-            }
-
-            let evaluation = segment_emission_gate
-                .evaluate_with_evidence(current_segment, &process_result.evidence);
-            let gate_emitted = match &evaluation.decision {
-                SegmentEmissionDecision::Emit(_) => true,
-                SegmentEmissionDecision::Suppress(_) => false,
-            };
-            audio_metrics.gate_total_evaluations += 1;
-            if gate_emitted {
-                audio_metrics.gate_total_emits += 1;
-            }
-            audio_metrics.gate_emit_rate =
-                audio_metrics.gate_total_emits as f64 / audio_metrics.gate_total_evaluations as f64;
-            runtime.publish(&run, || {
-                let telemetry_ref = state_syncer_ref.get::<GateTelemetryState>("gate_telemetry");
-                let mut telemetry = telemetry_ref.lock().unwrap();
-                telemetry.push(evaluation.telemetry);
-            });
-
-            match evaluation.decision {
-                SegmentEmissionDecision::Emit(segment) => {
-                    runtime.publish(&run, || publish_segment(&app_handle_ref, &segment));
-                }
-                SegmentEmissionDecision::Suppress(reason) => {
-                    debug!("suppressing segment update: {:?}", reason);
+                match evaluation.decision {
+                    SegmentEmissionDecision::Emit(segment) => {
+                        runtime.publish(&run, || publish_segment(&app_handle_ref, &segment));
+                    }
+                    SegmentEmissionDecision::Suppress(reason) => {
+                        debug!("suppressing segment update: {:?}", reason);
+                    }
                 }
             }
+
+            hit_endpoint = step.is_endpoint && !segment_accumulator.current().items.is_empty();
         }
-        debug!(
-            "{:#?} elapsed since start",
-            segment_start_time.elapsed().unwrap()
-        );
 
         segment_accumulator.set_segment_size(Duration::from_secs(app_state_ref.audio_segment_size));
-        if let Some(next_segment) = segment_accumulator.rollover_if_elapsed(
-            segment_start_time.elapsed().unwrap(),
-            Uuid::new_v4().to_string(),
-        ) {
-            debug!("trimming samples, total {}", samples.len(),);
-            samples.clear();
-            audio_metrics.segment_sample_len = 0;
-
-            segment_start_time = SystemTime::now();
-            if run.cancelled() {
-                info!("stopping transcription");
-                break;
+        let hit_max_duration =
+            segment_start_time.elapsed() > Duration::from_secs(app_state_ref.audio_segment_size);
+        if hit_endpoint || hit_max_duration {
+            if let Ok(mut engine_guard) = engine_state_ref.lock() {
+                if let Some(engine) = engine_guard.as_mut() {
+                    engine.reset_stream();
+                }
             }
-
-            runtime.publish(&run, || publish_segment(&app_handle_ref, &next_segment));
+            let next_segment = segment_accumulator.rollover_now(Uuid::new_v4().to_string());
             segment_emission_gate.reset_with_emitted(&next_segment);
+            segment_start_time = Instant::now();
+            segment_start_offset_ms = session_start_time.elapsed().as_millis() as i64;
+            audio_metrics.segment_sample_len = 0;
         }
+
         runtime.publish(&run, || {
             state_syncer_ref.update("audio_metrics", audio_metrics.clone(), true)
         });
     }
 }
 
-fn download_preset_file(preset: &types::ModelPreset) -> Result<String, anyhow::Error> {
-    info!(
-        "downloading model preset {} ({}/{})",
-        preset.id, preset.repo, preset.filename
-    );
-    let filename = get_model_file(&preset.repo, &preset.filename)?;
-    debug!("downloaded to {:?}", filename);
-    Ok(filename.to_string_lossy().into_owned())
-}
-
-fn get_model_file(repo_id: &str, filename: &str) -> anyhow::Result<std::path::PathBuf> {
-    let (owner, name) = repo_id
-        .split_once('/')
-        .ok_or_else(|| anyhow::anyhow!("invalid model repository {repo_id}"))?;
-    let client = HFClientSync::new()?;
-    let repo = client.model(owner, name);
-    match repo
-        .download_file()
-        .filename(filename)
-        .local_files_only(true)
-        .send()
-    {
-        Ok(path) => Ok(path),
-        Err(HFError::LocalEntryNotFound { .. }) => {
-            Ok(repo.download_file().filename(filename).send()?)
-        }
-        Err(error) => Err(error.into()),
-    }
-}
-
-fn download_vad_model() -> Result<String, anyhow::Error> {
-    info!(
-        "downloading VAD model {}/{}",
-        VAD_MODEL_REPO, VAD_MODEL_FILENAME
-    );
-    let filename = get_model_file(VAD_MODEL_REPO, VAD_MODEL_FILENAME)?;
-    debug!("downloaded VAD model to {:?}", filename);
-    Ok(filename.to_string_lossy().into_owned())
-}
-
-fn create_whisper_manager(
+fn setup_asr_engine(
+    app: &AppHandle,
     model_path: &str,
-    use_gpu: bool,
-    vad_model: &Result<String, String>,
-) -> Result<(WhisperManager, VadRuntimeState), anyhow::Error> {
-    match vad_model {
-        Ok(vad_model_path) => {
-            match WhisperManager::new_with_vad(model_path, use_gpu, Some(vad_model_path)) {
-                Ok(manager) => Ok((manager, VadRuntimeState::ready())),
-                Err(vad_err) => {
-                    let manager = WhisperManager::new(model_path, use_gpu)?;
-                    Ok((
-                        manager,
-                        VadRuntimeState::degraded(format!(
-                            "Silero VAD failed to initialize: {vad_err}"
-                        )),
-                    ))
-                }
-            }
-        }
-        Err(reason) => Ok((
-            WhisperManager::new(model_path, use_gpu)?,
-            VadRuntimeState::degraded(reason.clone()),
-        )),
+    streaming_config: &StreamingConfig,
+) -> AsrRuntimeState {
+    let manager_ref = app.state::<SharedAsrEngine>();
+    if model_path.trim().is_empty() {
+        *manager_ref.lock().unwrap() = None;
+        info!("model_path is empty; waiting for user to select a sherpa-onnx model pack directory");
+        return AsrRuntimeState::unconfigured();
     }
-}
 
-fn setup_whisper_manager(app: &AppHandle, mut model_path: String) -> WhisperSetupResult {
-    let has_nvidia_gpu = has_nvidia_gpu();
-
-    if model_path.is_empty() {
-        let profile = model_selection::collect_hardware_profile(accelerated_backend_available(
-            has_nvidia_gpu,
-        ));
-        let selected_preset_id = model_selection::select_initial_model_preset_id(profile);
+    let path = std::path::Path::new(model_path);
+    if !path.is_dir() {
+        *manager_ref.lock().unwrap() = None;
         info!(
-            "empty model path, selecting initial model preset {} for hardware profile {:?}",
-            selected_preset_id, profile
+            path = %model_path,
+            "configured model_path is not a sherpa-onnx directory (e.g. legacy .bin); marking unconfigured"
         );
-
-        let presets = types::model_presets();
-        let selected_preset = presets
-            .iter()
-            .find(|preset| preset.id == selected_preset_id)
-            .or_else(|| {
-                error!(
-                    "selected model preset {} missing from model_presets(), falling back to {}",
-                    selected_preset_id,
-                    types::DEFAULT_MODEL_PRESET_ID
-                );
-                presets
-                    .iter()
-                    .find(|preset| preset.id == types::DEFAULT_MODEL_PRESET_ID)
-            })
-            .expect("default model preset missing from model_presets()")
-            .clone();
-
-        match download_preset_file(&selected_preset) {
-            Ok(downloaded_model_path) => model_path = downloaded_model_path,
-            Err(err) => {
-                error!(target: inbound::capture::HANDLED_TARGET, "failed to download initial model preset: {}", err);
-                let manager_ref = app.state::<SharedWhisperManager>();
-                *manager_ref.lock().unwrap() = None;
-                return WhisperSetupResult {
-                    model_path,
-                    runtime_dependency: RuntimeDependencyState {
-                        status: RuntimeDependencyStatus::Unavailable,
-                        has_nvidia_gpu,
-                        reason: format!(
-                            "Failed to download the initial Whisper model ({}): {err}",
-                            selected_preset.id
-                        ),
-                        action_url: None,
-                    },
-                    vad_runtime: VadRuntimeState::degraded(
-                        "Silero VAD was not initialized because Whisper is unavailable",
-                    ),
-                };
-            }
-        }
+        return AsrRuntimeState::unconfigured();
     }
 
-    info!("Model path {}", model_path);
-
-    debug!("creating whisper context");
-    let vad_model = download_vad_model().map_err(|err| {
-        let reason = format!("Failed to download Silero VAD model: {err}");
-        error!(target: inbound::capture::HANDLED_TARGET, "{}", reason);
-        reason
-    });
-
-    let manager_ref = app.state::<SharedWhisperManager>();
-    match create_whisper_manager(model_path.as_str(), true, &vad_model) {
-        Ok((whisper_manager, vad_runtime)) => {
-            *manager_ref.lock().unwrap() = Some(whisper_manager);
-            WhisperSetupResult {
+    let pack = match ModelPackSpec::detect(path) {
+        Ok(pack) => pack,
+        Err(err) => {
+            error!(
+                target: inbound::capture::HANDLED_TARGET,
+                "failed to detect sherpa-onnx model pack at {}: {}",
                 model_path,
-                runtime_dependency: RuntimeDependencyState::ready_gpu(has_nvidia_gpu),
-                vad_runtime,
-            }
+                err
+            );
+            *manager_ref.lock().unwrap() = None;
+            return AsrRuntimeState::unavailable(err.to_string());
         }
-        Err(gpu_err) => {
-            error!(target: inbound::capture::HANDLED_TARGET, "failed to initialize Whisper with GPU: {}", gpu_err);
-            match create_whisper_manager(model_path.as_str(), false, &vad_model) {
-                Ok((whisper_manager, vad_runtime)) => {
-                    *manager_ref.lock().unwrap() = Some(whisper_manager);
-                    WhisperSetupResult {
-                        model_path,
-                        runtime_dependency: RuntimeDependencyState::ready_cpu_fallback(
-                            has_nvidia_gpu,
-                            format!("GPU initialization failed: {gpu_err}"),
-                        ),
-                        vad_runtime,
-                    }
-                }
-                Err(cpu_err) => {
-                    error!(target: inbound::capture::HANDLED_TARGET,
-                        "failed to initialize Whisper with CPU fallback: {}",
-                        cpu_err
-                    );
-                    *manager_ref.lock().unwrap() = None;
-                    WhisperSetupResult {
-                        model_path,
-                        runtime_dependency: RuntimeDependencyState::unavailable(
-                            has_nvidia_gpu,
-                            format!(
-                                "GPU initialization failed: {gpu_err}; CPU fallback failed: {cpu_err}"
-                            ),
-                        ),
-                        vad_runtime: VadRuntimeState::degraded(
-                            "Silero VAD is unavailable because Whisper failed to initialize",
-                        ),
-                    }
-                }
-            }
+    };
+
+    let model_name = pack.name.clone();
+    let provider = streaming_config.provider.clone();
+    match SherpaStreamingEngine::new(pack, streaming_config.clone()) {
+        Ok(engine) => {
+            *manager_ref.lock().unwrap() = Some(engine);
+            AsrRuntimeState::ready(provider, model_name)
+        }
+        Err(err) => {
+            error!(
+                target: inbound::capture::HANDLED_TARGET,
+                "failed to initialize sherpa-onnx engine for {}: {}",
+                model_path,
+                err
+            );
+            *manager_ref.lock().unwrap() = None;
+            AsrRuntimeState::unavailable(err.to_string())
         }
     }
 }
@@ -1325,7 +1035,7 @@ fn cleanup_before_exit(app: &AppHandle) {
         runtime.close();
     }
     // Native destruction must not run on the window event thread.
-    if let Some(manager) = app.try_state::<SharedWhisperManager>() {
+    if let Some(manager) = app.try_state::<SharedAsrEngine>() {
         if let Ok(mut guard) = manager.try_lock() {
             if let Some(manager) = guard.take() {
                 let _ = std::thread::Builder::new()
@@ -1357,13 +1067,7 @@ pub fn run() {
                     tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir {
                         file_name: None,
                     }),
-                    // Model and inference outcomes already own these library diagnostics.
-                    inbound::capture::log_target().filter(|metadata| {
-                        !matches!(
-                            metadata.target(),
-                            "whisper_rs::whisper_logging_hook" | "whisper_rs::ggml_logging_hook"
-                        )
-                    }),
+                    inbound::capture::log_target(),
                 ])
                 .build(),
         )
@@ -1389,7 +1093,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_window_state::Builder::new().build())
-        .manage(Arc::new(Mutex::new(None::<WhisperManager>)))
+        .manage(Arc::new(Mutex::new(None::<SherpaStreamingEngine>)))
         .manage(SettingsRuntime::default())
         .manage(SessionRuntime::default())
         .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
@@ -1445,28 +1149,18 @@ pub fn run() {
             internal_state.name = app.package_info().name.to_string();
             internal_state.reset_runtime_only_state();
 
-            let (setup_result, protection_enabled) = {
+            let asr_runtime = {
                 let app_state_ref = state_syncer.get::<types::AppState>("app_state");
                 let app_state_snapshot = app_state_ref.lock().unwrap().clone();
-                let model_path = app_state_snapshot.model_path;
-
-                info!("setting up whisper manager");
-                let setup_result = setup_whisper_manager(app.handle(), model_path);
-                app_state_ref.lock().unwrap().model_path = setup_result.model_path.clone();
-                (
-                    setup_result,
-                    app_state_snapshot
-                        .advanced_settings
-                        .hallucination_protection_enabled,
+                info!("setting up sherpa-onnx streaming engine");
+                setup_asr_engine(
+                    app.handle(),
+                    &app_state_snapshot.model_path,
+                    &app_state_snapshot.transcription_settings,
                 )
             };
 
-            internal_state.runtime_dependency = setup_result.runtime_dependency;
-            internal_state.vad_runtime = if protection_enabled {
-                setup_result.vad_runtime
-            } else {
-                VadRuntimeState::disabled()
-            };
+            internal_state.asr_runtime = asr_runtime;
             state_syncer.update("internal_state", internal_state.clone(), true);
 
             info!("setting up websocket manager");

@@ -61,7 +61,7 @@ async function settingsChecks(app: BrowserApp) {
             window.fixtureStates=await import('/src/lib/stores/state.svelte.ts');
             window.settingsModule=await import('/src/lib/stores/settings-editor.svelte.ts');
             if(window.applied) window.fixtureStates.app_state.obj=window.applied;
-            else window.fixtureStates.app_state.obj.model_path='/models/ggml-base-q8_0.bin';
+            else window.fixtureStates.app_state.obj.model_path='/models/nemotron-160ms';
             for(const state of Object.values(window.fixtureStates)) state.ready=true;
         })()`);
         await delay(250);
@@ -163,43 +163,26 @@ test("Settings defaults, drafts, models, audio devices and recovery", async ({
     );
     assert.equal(
         await evaluate(
-            `document.querySelector('#settings-model-advanced').getAttribute('aria-expanded')`,
-        ),
-        "false",
-    );
-    assert.equal(
-        await evaluate(
             `document.querySelector('#settings-audio-advanced').getAttribute('aria-expanded')`,
         ),
         "false",
-    );
-    assert.equal(
-        await evaluate(
-            `document.querySelector('#token_timestamps')?.getBoundingClientRect().height ?? 0`,
-        ),
-        0,
     );
     assert.equal(await evaluate(`document.querySelector('#translate')`), null);
 
     await contrastReport("default");
     await layoutCheck("default");
 
-    await input("token_timestamps");
-    assert(await evaluate(`!!document.querySelector('#token_timestamps')`));
+    await input("audio_segment_size");
+    assert(
+        await evaluate(
+            `!!document.querySelector('[data-settings-control="segment-size"]')`,
+        ),
+    );
     assert.equal(
         await evaluate(
             `document.querySelectorAll('[data-settings-control]').length`,
         ),
         1,
-    );
-    await clickControl("#token_timestamps");
-    assert.equal(
-        await editor("values.whisper_params.toggles.token_timestamps"),
-        false,
-    );
-    assert.equal(
-        await applied("whisper_params.toggles.token_timestamps"),
-        true,
     );
     await input("no-such-setting-xyz");
     assert(
@@ -210,27 +193,18 @@ test("Settings defaults, drafts, models, audio devices and recovery", async ({
     await input("");
     assert.equal(
         await evaluate(
-            `document.querySelector('#settings-model-advanced').getAttribute('aria-expanded')`,
+            `document.querySelector('#settings-audio-advanced').getAttribute('aria-expanded')`,
         ),
         "false",
     );
+    await editor(
+        "edit({...window.settingsModule.settings_editor.values,audio_segment_size:31})",
+    );
     await navigate("/overlay");
     await navigate("/settings");
-    assert.equal(
-        await editor("values.whisper_params.toggles.token_timestamps"),
-        false,
-    );
+    assert.equal(await editor("values.audio_segment_size"), 31);
     await clickControl("#settings-discard");
     assert.equal(await editor("dirty"), false);
-    await clickControl("#settings-model-advanced");
-    await clickControl("#hallucination-protection");
-    assert.equal(
-        await evaluate(
-            `[...document.querySelectorAll('[data-settings-control="vad-sensitivity"] button')].every(button=>button.disabled)`,
-        ),
-        true,
-    );
-    await clickControl("#settings-discard");
     await editor(
         "edit({...window.settingsModule.settings_editor.values,audio_segment_size:31})",
     );
@@ -253,76 +227,10 @@ test("Settings defaults, drafts, models, audio devices and recovery", async ({
         `window.fixtureStates.internal_state.obj.transcribe_running=false`,
     );
     await clickControl("#settings-discard");
-    await navigate("/overlay");
-    await evaluate(`window.fixtureFailure='list_model_presets'`);
-    await navigate("/settings");
-    await evaluate(`document.querySelector('#settings-change-model').focus()`);
-    await key("Enter");
-    await until(
-        () =>
-            evaluate(
-                `document.querySelector('#settings-change-model').getAttribute('aria-expanded') === 'true' && !!document.querySelector('#settings-model-choices [role="alert"]')`,
-            ),
-        "Keyboard open did not reveal the model-list error",
-    );
-    await evaluate(`window.fixtureFailure=null;window.deferModels=true`);
-    await clickControl("#settings-model-choices button");
-    await until(
-        () =>
-            evaluate(
-                `typeof window.finishModels === 'function' && !!document.querySelector('#settings-model-choices [role="status"]')`,
-            ),
-        "Model retry did not show its loading state",
-    );
-    await evaluate(`window.deferModels=false;window.finishModels()`);
-    await until(
-        () =>
-            evaluate(
-                `document.querySelectorAll('#settings-model-choices input[type="radio"]').length === 6 && !document.querySelector('#settings-model-choices [role="status"], #settings-model-choices [role="alert"]')`,
-            ),
-        "Model retry did not restore the choices",
-    );
-    await evaluate(`document.querySelector('#settings-change-model').focus()`);
-    await key("Enter");
-    await until(
-        () =>
-            evaluate(
-                `document.querySelector('#settings-model-choices').hidden && document.activeElement.id === 'settings-change-model'`,
-            ),
-        "Keyboard close did not hide the model list and retain focus",
-    );
-    await key(" ");
-    await until(
-        () =>
-            evaluate(
-                `document.querySelector('#settings-change-model').getAttribute('aria-expanded') === 'true' && !document.querySelector('#settings-model-choices').hidden`,
-            ),
-        "Space did not reopen the model list",
-    );
-    await clickControl('input[value="tiny-q8_0"]');
-    assert.equal(await editor("model.id"), "tiny-q8_0");
-    await evaluate(
-        `document.querySelector('#settings-model-choices input:checked').focus()`,
-    );
-    const modelFocus = await evaluate(`(()=>{
-            const list=document.querySelector('#settings-model-choices');
-            const card=list.querySelector('input:checked').closest('label');
-            const a=list.getBoundingClientRect(), b=card.getBoundingClientRect();
-            return {overflow:getComputedStyle(list).overflow, shadow:getComputedStyle(card).boxShadow, left:b.left-a.left, right:a.right-b.right};
-        })()`);
-    await app.save("model-card-focus", modelFocus);
-    assert(
-        modelFocus.overflow === "visible" ||
-            Math.min(modelFocus.left, modelFocus.right) >= 4,
-        "Model card focus ring is clipped: " + JSON.stringify(modelFocus),
-    );
-    assert.equal(await applied("model_path"), "/models/ggml-base-q8_0.bin");
-    assert.equal(
-        await evaluate(
-            `window.calls.filter(c=>c.command==='download_model_preset').length`,
-        ),
-        0,
-    );
+    await evaluate(`window.fixtureFile='/models/ru-zipformer'`);
+    await clickControl("#settings-choose-file");
+    assert.equal(await editor("model.path"), "/models/ru-zipformer");
+    assert.equal(await applied("model_path"), "/models/nemotron-160ms");
     await editor(
         "edit({...window.settingsModule.settings_editor.values,audio_segment_size:22})",
     );
@@ -331,7 +239,7 @@ test("Settings defaults, drafts, models, audio devices and recovery", async ({
     await until(() => editor("busy === false"), "Failed apply did not finish");
     assert.equal(await editor("dirty"), true);
     assert.equal(await applied("audio_segment_size"), 31);
-    assert.equal(await applied("model_path"), "/models/ggml-base-q8_0.bin");
+    assert.equal(await applied("model_path"), "/models/nemotron-160ms");
     assert(await evaluate(`!!document.querySelector('[data-settings-error]')`));
     await evaluate(`window.fixtureFailure=null;window.deferApply=true`);
     await clickControl("#settings-apply");
@@ -353,18 +261,20 @@ test("Settings defaults, drafts, models, audio devices and recovery", async ({
         `window.fixtureStates.app_state.obj.sidebar_open=false; window.fixtureStates.app_state.obj.overlay_config.style.font_size=77;window.finishApply();window.deferApply=false`,
     );
     await until(() => editor("busy === false"), "Apply did not finish");
-    assert.equal(await applied("model_path"), "/models/ggml-tiny-q8_0.bin");
+    assert.equal(await applied("model_path"), "/models/ru-zipformer");
     assert.equal(await applied("audio_segment_size"), 22);
     assert.equal(await applied("overlay_config.style.font_size"), 77);
     assert.equal(await editor("dirty"), false);
     await editor(
         'edit({...window.settingsModule.settings_editor.values,current_device:{id:"mic-0",name:"Studio Microphone"},audio_segment_size:48})',
     );
-    await editor('chooseModel({kind:"file",path:"/models/custom.bin"})');
+    await editor(
+        'chooseModel({kind:"directory",path:"/models/nemotron-80ms"})',
+    );
     await clickControl("#settings-reset");
     assert.equal(await editor("values.current_device.id"), "mic-0");
-    assert.equal(await editor("model.path"), "/models/custom.bin");
-    assert.equal(await editor("values.audio_segment_size"), 15);
+    assert.equal(await editor("model.path"), "/models/nemotron-80ms");
+    assert.equal(await editor("values.audio_segment_size"), 30);
     await clickControl("#settings-discard");
     await editor(
         "edit({...window.settingsModule.settings_editor.values,audio_segment_size:42})",
@@ -372,13 +282,13 @@ test("Settings defaults, drafts, models, audio devices and recovery", async ({
     await reload();
     assert.equal(await editor("values.audio_segment_size"), 22);
     assert.equal(await editor("dirty"), false);
-    await clickControl("#settings-model-advanced");
+    await evaluate(`window.fixtureFile='/models/nemotron-80ms'`);
     await clickControl("#settings-choose-file");
-    assert.equal(await editor("model.path"), "/models/custom.bin");
+    assert.equal(await editor("model.path"), "/models/nemotron-80ms");
     await clickControl("#settings-copy-path");
     assert.equal(
         await evaluate("window.fixtureClipboard"),
-        "/models/custom.bin",
+        "/models/nemotron-80ms",
     );
     await clickControl("#settings-discard");
     await clickControl("#device-select");
@@ -602,7 +512,7 @@ for (const [locale, width, height, font, reduced] of [
             await app.page.goto("/settings");
             await initialize();
             await evaluate(
-                "window.applied = JSON.parse(JSON.stringify(window.fixtureStates.app_state.obj)); window.applied.sidebar_open=false;window.applied.audio_segment_size=22;window.applied.model_path='/models/ggml-tiny-q8_0.bin';window.applied.overlay_config.style.font_size=77;localStorage.setItem('fixture-settings',JSON.stringify(window.applied));",
+                "window.applied = JSON.parse(JSON.stringify(window.fixtureStates.app_state.obj)); window.applied.sidebar_open=false;window.applied.audio_segment_size=22;window.applied.model_path='/models/nemotron-160ms';window.applied.overlay_config.style.font_size=77;localStorage.setItem('fixture-settings',JSON.stringify(window.applied));",
             );
             await evaluate(
                 `localStorage.setItem('PARAGLIDE_LOCALE',${JSON.stringify(locale)})`,
@@ -621,12 +531,9 @@ for (const [locale, width, height, font, reduced] of [
                 ],
             });
             await clickControl("#settings-audio-advanced");
-            await clickControl("#settings-model-advanced");
             await layoutCheck(locale + "-" + width + "-advanced");
             await contrastReport(locale + "-" + width + "-advanced");
-            await input(
-                locale === "ru" ? "чувствительность" : "print_progress",
-            );
+            await input(locale === "ru" ? "модель" : "model_path");
             assert.equal(
                 await evaluate(
                     `document.querySelectorAll('[data-settings-control]').length`,
@@ -638,7 +545,7 @@ for (const [locale, width, height, font, reduced] of [
             if (reduced)
                 assert(
                     await evaluate(
-                        `parseFloat(getComputedStyle(document.querySelector('#settings-model-advanced [data-disclosure-chevron]')).transitionDuration)<0.01`,
+                        `parseFloat(getComputedStyle(document.querySelector('#settings-audio-advanced [data-disclosure-chevron]')).transitionDuration)<0.01`,
                     ),
                 );
         },

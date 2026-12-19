@@ -31,10 +31,7 @@ export const tauriSources = {
         window.fixtureBoot = Math.random(); window.calls = []; window.applied = JSON.parse(localStorage.getItem('fixture-settings') || 'null');
         window.fixtureDevices = Array.from({length: 45}, (_,index) => ({id:'mic-'+index,name:index === 0 ? 'Studio Microphone' : 'Audio source '+index+' - long USB audio device name',kind:index < 25 ? 'input' : 'output',is_default:false}));
         window.fixtureDevices.unshift({id:'',name:'Studio Microphone',kind:'input',is_default:true},{id:'default:output',name:'Speakers',kind:'output',is_default:true});
-        window.fixtureModels = [
-            ['tiny-q8_0','Tiny (Q8_0)',44],['base-q8_0','Base (Q8_0)',82],['small-q8_0','Small (Q8_0)',264],
-            ['medium-q8_0','Medium (Q8_0)',823],['large-v3-turbo-q5_0','Large v3 Turbo (Q5_0)',574],['large-v3-turbo-q8_0','Large v3 Turbo (Q8_0)',874]
-        ].map(([id,label,size_mb])=>({id,label,size_mb,filename:'ggml-'+id+'.bin',description:'Model',repo:'fixture',resource_rank:1,auto_selectable:true}));
+        window.fixtureModels = [];
         window.sendFixtureEvent = (name,payload) => { for(const [handler,event] of listeners) if(event===name) callbacks.get(handler)?.({event:name,id:handler,payload}); };
         window.__TAURI_INTERNALS__ = {
             metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},
@@ -52,13 +49,13 @@ export const tauriSources = {
                     if(window.deferModels) await new Promise(resolve=>window.finishModels=resolve);
                     return window.fixtureModels;
                 }
-                if(command === 'plugin:dialog|open') return window.fixtureFile ?? '/models/custom.bin';
+                if(command === 'plugin:dialog|open') return window.fixtureFile ?? '/models/nemotron-160ms';
                 if(command === 'apply_settings'){
                     window.sendFixtureEvent('settings_apply_progress','loading');
                     if(window.deferApply) await new Promise(resolve=>window.finishApply=resolve);
                     const current = window.fixtureStates.app_state.obj;
                     const selection=args.request.model;
-                    const path=selection?.kind==='preset' ? '/models/ggml-'+selection.id+'.bin' : selection?.kind==='file' ? selection.path : current.model_path;
+                    const path=selection?.kind==='directory' ? selection.path : current.model_path;
                     const snapshot={values:structuredClone(args.request.values),model_path:path};
                     window.applied={...JSON.parse(JSON.stringify(current)),...snapshot.values,model_path:path};
                     window.fixtureStates.app_state.obj=structuredClone(window.applied);
@@ -200,10 +197,7 @@ export const tauriSources = {
         window.initialCapture={id:'1',error:{kind:'error',message:'Startup diagnostic',target:'startup',timestamp:'1'}}; window.calls = []; window.applied = JSON.parse(localStorage.getItem('fixture-settings') || 'null');
         window.fixtureDevices = Array.from({length: 45}, (_,index) => ({id:'mic-'+index,name:index === 0 ? 'Studio Microphone' : 'Audio source '+index+' - long USB audio device name',kind:index < 25 ? 'input' : 'output',is_default:false}));
         window.fixtureDevices.unshift({id:'',name:'Studio Microphone',kind:'input',is_default:true},{id:'default:output',name:'Speakers',kind:'output',is_default:true});
-        window.fixtureModels = [
-            ['tiny-q8_0','Tiny (Q8_0)',44],['base-q8_0','Base (Q8_0)',82],['small-q8_0','Small (Q8_0)',264],
-            ['medium-q8_0','Medium (Q8_0)',823],['large-v3-turbo-q5_0','Large v3 Turbo (Q5_0)',574],['large-v3-turbo-q8_0','Large v3 Turbo (Q8_0)',874]
-        ].map(([id,label,size_mb])=>({id,label,size_mb,filename:'ggml-'+id+'.bin',description:'Model',repo:'fixture',resource_rank:1,auto_selectable:true}));
+        window.fixtureModels = [];
         window.sendFixtureEvent = (name,payload) => { for(const [handler,event] of listeners) if(event===name) callbacks.get(handler)?.({event:name,id:handler,payload}); };
         window.__TAURI_INTERNALS__ = {
             metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},
@@ -237,13 +231,13 @@ export const tauriSources = {
                     if(window.deferModels) await new Promise(resolve=>window.finishModels=resolve);
                     return window.fixtureModels;
                 }
-                if(command === 'plugin:dialog|open') return window.fixtureFile ?? '/models/custom.bin';
+                if(command === 'plugin:dialog|open') return window.fixtureFile ?? '/models/nemotron-160ms';
                 if(command === 'apply_settings'){
                     window.sendFixtureEvent('settings_apply_progress','loading');
                     if(window.deferApply) await new Promise(resolve=>window.finishApply=resolve);
                     const current = window.fixtureStates.app_state.obj;
                     const selection=args.request.model;
-                    const path=selection?.kind==='preset' ? '/models/ggml-'+selection.id+'.bin' : selection?.kind==='file' ? selection.path : current.model_path;
+                    const path=selection?.kind==='directory' ? selection.path : current.model_path;
                     const snapshot={values:structuredClone(args.request.values),model_path:path};
                     window.applied={...JSON.parse(JSON.stringify(current)),...snapshot.values,model_path:path};
                     window.fixtureStates.app_state.obj=structuredClone(window.applied);

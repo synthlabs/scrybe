@@ -2,7 +2,7 @@
     import { onMount, tick } from "svelte";
     import type {
         OverlayStyle_Serialize as OverlayStyle,
-        WhisperSegment_Serialize as WhisperSegment,
+        TranscriptSegment_Serialize as TranscriptSegment,
     } from "$lib/bindings";
     import {
         captionFont,
@@ -29,7 +29,7 @@
         max_width?: number;
         test_mode?: boolean;
         test_text?: string;
-        current_segment?: WhisperSegment;
+        current_segment?: TranscriptSegment;
     } = $props();
 
     let canvas_el: HTMLCanvasElement | undefined = $state();
