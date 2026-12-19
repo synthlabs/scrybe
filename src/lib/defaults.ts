@@ -7,7 +7,7 @@ import type {
 import { DEFAULT_OVERLAY_CONFIG } from "./overlay/layout-math.js";
 
 // These mirror the Rust `Default` impls in src-tauri/src/types.rs and
-// rust/core/src/whisper.rs. They MUST stay in sync - if a sync() ever fires
+// rust/core/src/asr.rs. They MUST stay in sync - if a sync() ever fires
 // before SyncedState receives the backend's emit response, the frontend's
 // snapshot is what gets persisted to disk, so zero placeholders would corrupt
 // real persisted state.
@@ -21,7 +21,7 @@ export let DefaultAppState: AppState = {
         id: "",
     },
     model_path: "",
-    audio_segment_size: 15,
+    audio_segment_size: 30,
     sidebar_open: true,
     overlay_config: {
         canvas: { ...DEFAULT_OVERLAY_CONFIG.canvas },
@@ -34,20 +34,17 @@ export let DefaultAppState: AppState = {
         audio_metrics: false,
         gate: false,
     },
-    whisper_params: {
-        toggles: {
-            suppress_blanks: true,
-            print_special: false,
-            print_progress: false,
-            token_timestamps: true,
-            single_segment: true,
-            split_on_word: false,
-            tdrz_enable: false,
+    transcription_settings: {
+        chunk_ms: 160,
+        num_threads: 4,
+        provider: "cpu",
+        prime_silence_ms: 160,
+        endpoint: {
+            enabled: true,
+            rule1_min_trailing_silence: 2.4,
+            rule2_min_trailing_silence: 1.2,
+            rule3_min_utterance_length: 20.0,
         },
-    },
-    advanced_settings: {
-        hallucination_protection_enabled: true,
-        vad_sensitivity: "balanced",
     },
 };
 
@@ -55,17 +52,13 @@ export let DefaultInternalState: InternalState = {
     transcribe_running: false,
     transcribe_starting: false,
     active_transcription_run_id: null,
-    audio_step_size: 500,
+    audio_step_size: 80,
     version: "",
     name: "",
-    runtime_dependency: {
-        status: "unknown",
-        has_nvidia_gpu: false,
-        reason: "",
-        action_url: null,
-    },
-    vad_runtime: {
-        status: "unknown",
+    asr_runtime: {
+        status: "unconfigured",
+        provider: "",
+        model_name: "",
         reason: "",
     },
 };
@@ -86,9 +79,4 @@ export let DefaultAudioMetricsState: AudioMetricsState = {
     gate_total_evaluations: 0,
     gate_total_emits: 0,
     gate_emit_rate: 0,
-    last_vad_ms: 0,
-    vad_total_evaluations: 0,
-    vad_total_skips: 0,
-    vad_skip_rate: 0,
-    vad_speech_ratio: 0,
 };

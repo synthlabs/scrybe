@@ -1,15 +1,16 @@
-use std::{path::Path, sync::Mutex};
+use std::sync::Mutex;
 
-use scrybe_core::{devices::AudioDevice, whisper::WhisperParams};
+use scrybe_core::{
+    asr::{ModelPackSpec, SherpaStreamingEngine, StreamingConfig},
+    devices::AudioDevice,
+};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_store::StoreExt;
 
 use crate::{
-    create_whisper_manager, download_preset_file, download_vad_model, has_nvidia_gpu,
-    types::{AdvancedSettings, AppState},
-    InternalState, RuntimeDependencyState, SessionRuntime, SharedWhisperManager, StateSyncer,
-    StateSyncerConfig, VadRuntimeState, WebsocketManager, WhisperManager,
+    types::AppState, AsrRuntimeState, InternalState, SessionRuntime, SharedAsrEngine, StateSyncer,
+    StateSyncerConfig, WebsocketManager,
 };
 
 #[derive(Default)]
@@ -22,8 +23,7 @@ pub struct SettingsRuntime {
 pub struct SettingsValues {
     pub current_device: AudioDevice,
     pub audio_segment_size: u64,
-    pub whisper_params: WhisperParams,
-    pub advanced_settings: AdvancedSettings,
+    pub transcription_settings: StreamingConfig,
 }
 
 impl From<&AppState> for SettingsValues {
@@ -31,8 +31,7 @@ impl From<&AppState> for SettingsValues {
         Self {
             current_device: state.current_device.clone(),
             audio_segment_size: state.audio_segment_size,
-            whisper_params: state.whisper_params.clone(),
-            advanced_settings: state.advanced_settings.clone(),
+            transcription_settings: state.transcription_settings.clone(),
         }
     }
 }
@@ -41,8 +40,7 @@ impl SettingsValues {
     pub fn write_to(&self, state: &mut AppState) {
         state.current_device = self.current_device.clone();
         state.audio_segment_size = self.audio_segment_size;
-        state.whisper_params = self.whisper_params.clone();
-        state.advanced_settings = self.advanced_settings.clone();
+        state.transcription_settings = self.transcription_settings.clone();
     }
 }
 
@@ -64,8 +62,7 @@ impl From<&AppState> for SettingsSnapshot {
 #[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ModelSelection {
-    Preset { id: String },
-    File { path: String },
+    Directory { path: String },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
@@ -121,7 +118,7 @@ fn prepare_change<M>(
     current: &SettingsSnapshot,
     running: bool,
     resolve: impl FnOnce(ModelSelection) -> Result<String, SettingsError>,
-    load: impl FnOnce(&str) -> Result<M, SettingsError>,
+    load: impl FnOnce(&str, &StreamingConfig) -> Result<M, SettingsError>,
 ) -> Result<PreparedChange<M>, SettingsError> {
     if !(5..=60).contains(&request.values.audio_segment_size) {
         return Err(SettingsError::new(
@@ -129,21 +126,25 @@ fn prepare_change<M>(
             "Segment length must be between 5 and 60 seconds.",
         ));
     }
+    let streaming_changed =
+        request.values.transcription_settings != current.values.transcription_settings;
     if running
         && (request.model.is_some()
+            || streaming_changed
             || request.values.current_device.id != current.values.current_device.id)
     {
         return Err(SettingsError::new(
             SettingsErrorKind::Running,
-            "Stop captions before changing the audio source or model.",
+            "Stop captions before changing the audio source, model, or streaming settings.",
         ));
     }
     let path = match request.model {
         Some(selection) => resolve(selection)?,
         None => current.model_path.clone(),
     };
-    let model = if path != current.model_path {
-        Some(load(&path)?)
+    let needs_reload = !path.is_empty() && (path != current.model_path || streaming_changed);
+    let model = if needs_reload {
+        Some(load(&path, &request.values.transcription_settings)?)
     } else {
         None
     };
@@ -161,36 +162,26 @@ fn progress(app: &AppHandle, phase: SettingsApplyPhase) {
 }
 
 struct PreparedModel {
-    manager: WhisperManager,
-    runtime: RuntimeDependencyState,
-    vad: VadRuntimeState,
+    engine: SherpaStreamingEngine,
+    runtime: AsrRuntimeState,
 }
 
-fn prepare_model(app: &AppHandle, path: &str) -> Result<PreparedModel, SettingsError> {
+fn prepare_model(
+    app: &AppHandle,
+    path: &str,
+    config: &StreamingConfig,
+) -> Result<PreparedModel, SettingsError> {
     progress(app, SettingsApplyPhase::Loading);
-    let has_nvidia = has_nvidia_gpu();
-    let vad_model = download_vad_model().map_err(|error| error.to_string());
-    match create_whisper_manager(path, true, &vad_model) {
-        Ok((manager, vad)) => Ok(PreparedModel {
-            manager,
-            vad,
-            runtime: RuntimeDependencyState::ready_gpu(has_nvidia),
-        }),
-        Err(gpu_error) => match create_whisper_manager(path, false, &vad_model) {
-            Ok((manager, vad)) => Ok(PreparedModel {
-                manager,
-                vad,
-                runtime: RuntimeDependencyState::ready_cpu_fallback(
-                    has_nvidia,
-                    format!("GPU initialization failed: {gpu_error}"),
-                ),
-            }),
-            Err(cpu_error) => Err(SettingsError::new(
-                SettingsErrorKind::ModelLoad,
-                format!("GPU: {gpu_error}; CPU: {cpu_error}"),
-            )),
-        },
-    }
+    let pack = ModelPackSpec::detect(path)
+        .map_err(|error| SettingsError::new(SettingsErrorKind::ModelLoad, error))?;
+    let model_name = pack.name.clone();
+    let provider = config.provider.clone();
+    let engine = SherpaStreamingEngine::new(pack, config.clone())
+        .map_err(|error| SettingsError::new(SettingsErrorKind::ModelLoad, error))?;
+    Ok(PreparedModel {
+        engine,
+        runtime: AsrRuntimeState::ready(provider, model_name),
+    })
 }
 
 fn try_settings_manager<T>(
@@ -199,7 +190,7 @@ fn try_settings_manager<T>(
     manager.try_lock().map_err(|_| {
         SettingsError::new(
             SettingsErrorKind::ModelBusy,
-            "The transcription model is still busy. Try again, or restart Scrybe if it continues.",
+            "The transcription engine is still busy. Try again, or restart Scrybe if it continues.",
         )
     })
 }
@@ -244,48 +235,17 @@ fn apply(app: &AppHandle, mut request: SettingsRequest) -> Result<SettingsSnapsh
         &current,
         running,
         |selection| match selection {
-            ModelSelection::Preset { id } => {
-                let preset = crate::types::model_presets()
-                    .into_iter()
-                    .find(|preset| preset.id == id)
-                    .ok_or_else(|| {
-                        SettingsError::new(SettingsErrorKind::InvalidValue, "Unknown model preset.")
-                    })?;
-                progress(app, SettingsApplyPhase::Downloading);
-                download_preset_file(&preset)
-                    .map_err(|error| SettingsError::new(SettingsErrorKind::Download, error))
-            }
-            ModelSelection::File { path } => {
-                let file = Path::new(&path);
-                if !file.is_file()
-                    || file
-                        .extension()
-                        .and_then(|value| value.to_str())
-                        .is_none_or(|ext| !ext.eq_ignore_ascii_case("bin"))
-                {
-                    return Err(SettingsError::new(
-                        SettingsErrorKind::ModelLoad,
-                        "Choose an existing whisper.cpp .bin model file.",
-                    ));
-                }
+            ModelSelection::Directory { path } => {
+                ModelPackSpec::detect(&path)
+                    .map_err(|error| SettingsError::new(SettingsErrorKind::ModelLoad, error))?;
                 Ok(path)
             }
         },
-        |path| prepare_model(app, path),
+        |path, config| prepare_model(app, path, config),
     )?;
 
-    let manager = app.state::<SharedWhisperManager>();
-    let needs_manager = prepared.model.is_some()
-        || prepared
-            .snapshot
-            .values
-            .advanced_settings
-            .hallucination_protection_enabled
-            != current
-                .values
-                .advanced_settings
-                .hallucination_protection_enabled;
-    let mut manager_guard = if needs_manager {
+    let manager = app.state::<SharedAsrEngine>();
+    let mut manager_guard = if prepared.model.is_some() {
         Some(try_settings_manager(&manager)?)
     } else {
         None
@@ -305,50 +265,25 @@ fn apply(app: &AppHandle, mut request: SettingsRequest) -> Result<SettingsSnapsh
         return Err(SettingsError::new(SettingsErrorKind::Save, error));
     }
 
-    let mut retired_manager = None;
+    let mut retired_engine = None;
     let mut next_runtime = None;
-    let mut next_vad = None;
     if let Some(model) = prepared.model {
-        retired_manager = manager_guard.as_mut().unwrap().replace(model.manager);
+        retired_engine = manager_guard.as_mut().unwrap().replace(model.engine);
         next_runtime = Some(model.runtime);
-        next_vad = Some(model.vad);
-    } else if next.advanced_settings.hallucination_protection_enabled
-        != previous.advanced_settings.hallucination_protection_enabled
-    {
-        next_vad = Some(
-            if manager_guard
-                .as_ref()
-                .unwrap()
-                .as_ref()
-                .is_some_and(WhisperManager::vad_available)
-            {
-                VadRuntimeState::ready()
-            } else {
-                VadRuntimeState::degraded("Silero VAD is unavailable")
-            },
-        );
-    }
-    if !next.advanced_settings.hallucination_protection_enabled {
-        next_vad = Some(VadRuntimeState::disabled());
     }
     drop(manager_guard);
-    if let Some(retired) = retired_manager {
+    if let Some(retired) = retired_engine {
         let _ = std::thread::Builder::new()
             .name("scrybe-model-cleanup".into())
             .spawn(move || drop(retired));
     }
     let ws = app.state::<WebsocketManager>();
     syncer.update("app_state", next.clone(), true);
-    if next_runtime.is_some() || next_vad.is_some() {
+    if let Some(asr_runtime) = next_runtime {
         let internal_ref = syncer.get::<InternalState>("internal_state");
         {
             let mut internal = internal_ref.lock().unwrap();
-            if let Some(runtime) = next_runtime {
-                internal.runtime_dependency = runtime;
-            }
-            if let Some(vad) = next_vad {
-                internal.vad_runtime = vad;
-            }
+            internal.asr_runtime = asr_runtime;
         }
         drop(internal_ref);
         let response = WebsocketManager::to_ws_response(
@@ -394,10 +329,11 @@ mod tests {
 
     fn current() -> SettingsSnapshot {
         SettingsSnapshot::from(&AppState {
-            model_path: "/models/current.bin".into(),
+            model_path: "/models/nemotron-160ms".into(),
             ..AppState::default()
         })
     }
+
     fn request() -> SettingsRequest {
         SettingsRequest {
             values: current().values,
@@ -406,15 +342,15 @@ mod tests {
     }
 
     #[test]
-    fn tuning_can_apply_live_without_loading_a_model() {
+    fn tuning_segment_size_can_apply_live_without_loading_a_model() {
         let mut request = request();
         request.values.audio_segment_size = 22;
         let result = prepare_change::<()>(
             request,
             &current(),
             true,
-            |_| panic!("unexpected download"),
-            |_| panic!("unexpected load"),
+            |_| panic!("unexpected resolve"),
+            |_, _| panic!("unexpected load"),
         )
         .unwrap();
         assert_eq!(result.snapshot.values.audio_segment_size, 22);
@@ -426,8 +362,8 @@ mod tests {
         for model in [false, true] {
             let mut request = request();
             if model {
-                request.model = Some(ModelSelection::Preset {
-                    id: "tiny-q8_0".into(),
+                request.model = Some(ModelSelection::Directory {
+                    path: "/models/ru-pack".into(),
                 });
             } else {
                 request.values.current_device.id = "other".into();
@@ -436,8 +372,8 @@ mod tests {
                 request,
                 &current(),
                 true,
-                |_| panic!("unexpected download"),
-                |_| panic!("unexpected load"),
+                |_| panic!("unexpected resolve"),
+                |_, _| panic!("unexpected load"),
             )
             .err()
             .unwrap();
@@ -447,38 +383,35 @@ mod tests {
 
     #[test]
     fn failed_model_preparation_keeps_the_original_settings() {
-        for kind in [SettingsErrorKind::Download, SettingsErrorKind::ModelLoad] {
-            let original = current();
-            let mut request = request();
-            request.values.audio_segment_size = 33;
-            request.model = Some(ModelSelection::Preset {
-                id: "tiny-q8_0".into(),
-            });
-            let error = prepare_change::<()>(
-                request,
-                &original,
-                false,
-                |_| {
-                    if kind == SettingsErrorKind::Download {
-                        Err(SettingsError::new(kind, "offline"))
-                    } else {
-                        Ok("/models/new.bin".into())
-                    }
-                },
-                |_| Err(SettingsError::new(kind, "invalid model")),
-            )
-            .err()
-            .unwrap();
-            assert_eq!(error.kind, kind);
-            assert_eq!(original.values.audio_segment_size, 15);
-            assert_eq!(original.model_path, "/models/current.bin");
-        }
+        let original = current();
+        let mut request = request();
+        request.values.audio_segment_size = 33;
+        request.model = Some(ModelSelection::Directory {
+            path: "/models/bad-pack".into(),
+        });
+        let error = prepare_change::<()>(
+            request,
+            &original,
+            false,
+            |_| Ok("/models/bad-pack".into()),
+            |_, _| {
+                Err(SettingsError::new(
+                    SettingsErrorKind::ModelLoad,
+                    "invalid pack",
+                ))
+            },
+        )
+        .err()
+        .unwrap();
+        assert_eq!(error.kind, SettingsErrorKind::ModelLoad);
+        assert_eq!(original.values.audio_segment_size, 30);
+        assert_eq!(original.model_path, "/models/nemotron-160ms");
     }
 
     #[test]
     fn a_resolved_current_model_does_not_reload() {
         let mut request = request();
-        request.model = Some(ModelSelection::File {
+        request.model = Some(ModelSelection::Directory {
             path: current().model_path,
         });
         let result = prepare_change::<()>(
@@ -486,10 +419,35 @@ mod tests {
             &current(),
             false,
             |_| Ok(current().model_path),
-            |_| panic!("unexpected load"),
+            |_, _| panic!("unexpected load"),
         )
         .unwrap();
         assert!(result.model.is_none());
+    }
+
+    #[test]
+    fn switching_to_another_language_pack_directory_triggers_reload() {
+        let mut request = request();
+        request.model = Some(ModelSelection::Directory {
+            path: "/models/ru-zipformer".into(),
+        });
+        let mut loaded_path = String::new();
+        let result = prepare_change::<&str>(
+            request,
+            &current(),
+            false,
+            |sel| match sel {
+                ModelSelection::Directory { path } => Ok(path),
+            },
+            |path, _| {
+                loaded_path = path.to_owned();
+                Ok("loaded")
+            },
+        )
+        .unwrap();
+        assert_eq!(loaded_path, "/models/ru-zipformer");
+        assert_eq!(result.model, Some("loaded"));
+        assert_eq!(result.snapshot.model_path, "/models/ru-zipformer");
     }
 
     #[test]
@@ -498,7 +456,7 @@ mod tests {
             let mut request = request();
             request.values.audio_segment_size = size;
             let error =
-                prepare_change::<()>(request, &current(), false, |_| panic!(), |_| panic!())
+                prepare_change::<()>(request, &current(), false, |_| panic!(), |_, _| panic!())
                     .err()
                     .unwrap();
             assert_eq!(error.kind, SettingsErrorKind::InvalidValue);
@@ -519,23 +477,28 @@ mod tests {
     }
 
     #[test]
-    fn obsolete_language_fields_cannot_break_or_override_saved_settings() {
-        for language in [serde_json::json!("ru"), serde_json::json!({"invalid":true})] {
-            let state: AppState = serde_json::from_value(serde_json::json!({
-                "sidebar_open": false,
-                "audio_segment_size": 23,
-                "whisper_params": {"language": language, "toggles": {"translate": [true], "print_special": true}}
-            })).unwrap();
-            assert!(!state.sidebar_open);
-            assert_eq!(state.audio_segment_size, 23);
-            assert!(state.whisper_params.toggles.print_special);
-            assert!(state.whisper_params.toggles.token_timestamps);
-            let saved = serde_json::to_value(state).unwrap();
-            assert!(saved["whisper_params"].get("language").is_none());
-            assert!(saved["whisper_params"]["toggles"]
-                .get("translate")
-                .is_none());
-        }
+    fn legacy_whisper_store_fields_are_ignored_cleanly() {
+        let state: AppState = serde_json::from_value(serde_json::json!({
+            "sidebar_open": false,
+            "audio_segment_size": 23,
+            "model_path": "/models/ggml-base-q8_0.bin",
+            "whisper_params": {
+                "language": "ru",
+                "toggles": {"translate": [true], "print_special": true}
+            },
+            "advanced_settings": {
+                "hallucination_protection_enabled": true,
+                "vad_sensitivity": "strict"
+            }
+        }))
+        .unwrap();
+        assert!(!state.sidebar_open);
+        assert_eq!(state.audio_segment_size, 23);
+        assert_eq!(state.model_path, "/models/ggml-base-q8_0.bin");
+        assert_eq!(state.transcription_settings, StreamingConfig::default());
+        let saved = serde_json::to_value(state).unwrap();
+        assert!(saved.get("whisper_params").is_none());
+        assert!(saved.get("advanced_settings").is_none());
     }
 
     #[test]

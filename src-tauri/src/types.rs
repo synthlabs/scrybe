@@ -8,8 +8,7 @@ pub struct AppState {
     pub sidebar_open: bool,
     pub overlay_config: OverlayConfig,
     pub home_right_rail: HomeRightRailSettings,
-    pub whisper_params: scrybe_core::whisper::WhisperParams,
-    pub advanced_settings: AdvancedSettings,
+    pub transcription_settings: scrybe_core::asr::StreamingConfig,
 }
 
 impl Default for AppState {
@@ -18,12 +17,11 @@ impl Default for AppState {
             current_device: scrybe_core::devices::AudioDevice::default(),
             audio_format: scrybe_core::devices::AudioFormat::default(),
             model_path: Default::default(),
-            audio_segment_size: 15,
+            audio_segment_size: 30,
             sidebar_open: true,
             overlay_config: OverlayConfig::default(),
             home_right_rail: HomeRightRailSettings::default(),
-            whisper_params: scrybe_core::whisper::WhisperParams::default(),
-            advanced_settings: AdvancedSettings::default(),
+            transcription_settings: scrybe_core::asr::StreamingConfig::default(),
         }
     }
 }
@@ -669,22 +667,6 @@ mod ui_settings_tests {
     }
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq, specta::Type)]
-#[serde(default)]
-pub struct AdvancedSettings {
-    pub hallucination_protection_enabled: bool,
-    pub vad_sensitivity: scrybe_core::whisper::VadSensitivity,
-}
-
-impl Default for AdvancedSettings {
-    fn default() -> Self {
-        Self {
-            hallucination_protection_enabled: true,
-            vad_sensitivity: scrybe_core::whisper::VadSensitivity::Balanced,
-        }
-    }
-}
-
 #[derive(Debug, serde::Serialize, serde::Deserialize, Clone, specta::Type)]
 pub struct ModelPreset {
     pub id: String,
@@ -697,78 +679,9 @@ pub struct ModelPreset {
     pub auto_selectable: bool,
 }
 
-pub const TINY_MODEL_PRESET_ID: &str = "tiny-q8_0";
-pub const BASE_MODEL_PRESET_ID: &str = "base-q8_0";
-pub const SMALL_MODEL_PRESET_ID: &str = "small-q8_0";
-pub const DEFAULT_MODEL_PRESET_ID: &str = BASE_MODEL_PRESET_ID;
-pub const MEDIUM_MODEL_PRESET_ID: &str = "medium-q8_0";
-pub const LARGE_V3_TURBO_Q5_MODEL_PRESET_ID: &str = "large-v3-turbo-q5_0";
-pub const LARGE_V3_TURBO_Q8_MODEL_PRESET_ID: &str = "large-v3-turbo-q8_0";
-
 pub fn model_presets() -> Vec<ModelPreset> {
-    let repo = "ggerganov/whisper.cpp".to_string();
-    vec![
-        ModelPreset {
-            id: TINY_MODEL_PRESET_ID.to_string(),
-            label: "Tiny (Q8_0)".to_string(),
-            description: "Fastest, lowest quality. ~44 MB.".to_string(),
-            repo: repo.clone(),
-            filename: "ggml-tiny-q8_0.bin".to_string(),
-            size_mb: 44,
-            resource_rank: 1,
-            auto_selectable: true,
-        },
-        ModelPreset {
-            id: BASE_MODEL_PRESET_ID.to_string(),
-            label: "Base (Q8_0)".to_string(),
-            description: "Very fast, basic quality. ~82 MB.".to_string(),
-            repo: repo.clone(),
-            filename: "ggml-base-q8_0.bin".to_string(),
-            size_mb: 82,
-            resource_rank: 2,
-            auto_selectable: true,
-        },
-        ModelPreset {
-            id: SMALL_MODEL_PRESET_ID.to_string(),
-            label: "Small (Q8_0)".to_string(),
-            description: "Balanced speed and quality. ~264 MB.".to_string(),
-            repo: repo.clone(),
-            filename: "ggml-small-q8_0.bin".to_string(),
-            size_mb: 264,
-            resource_rank: 3,
-            auto_selectable: false,
-        },
-        ModelPreset {
-            id: MEDIUM_MODEL_PRESET_ID.to_string(),
-            label: "Medium (Q8_0)".to_string(),
-            description: "Higher quality, slower. ~823 MB.".to_string(),
-            repo: repo.clone(),
-            filename: "ggml-medium-q8_0.bin".to_string(),
-            size_mb: 823,
-            resource_rank: 4,
-            auto_selectable: false,
-        },
-        ModelPreset {
-            id: LARGE_V3_TURBO_Q5_MODEL_PRESET_ID.to_string(),
-            label: "Large v3 Turbo (Q5_0)".to_string(),
-            description: "Large-v3 quality, ~8× faster than non-turbo. ~574 MB.".to_string(),
-            repo: repo.clone(),
-            filename: "ggml-large-v3-turbo-q5_0.bin".to_string(),
-            size_mb: 574,
-            resource_rank: 5,
-            auto_selectable: true,
-        },
-        ModelPreset {
-            id: LARGE_V3_TURBO_Q8_MODEL_PRESET_ID.to_string(),
-            label: "Large v3 Turbo (Q8_0)".to_string(),
-            description: "Highest quality turbo variant. ~874 MB.".to_string(),
-            repo: repo.clone(),
-            filename: "ggml-large-v3-turbo-q8_0.bin".to_string(),
-            size_mb: 874,
-            resource_rank: 6,
-            auto_selectable: false,
-        },
-    ]
+    // Hosted ONNX model-pack presets will be added in a follow-up PR.
+    Vec::new()
 }
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize, Clone, specta::Type)]

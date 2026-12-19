@@ -1,8 +1,8 @@
 import { SvelteMap } from "svelte/reactivity";
-import type { WhisperSegment_Serialize as WhisperSegment } from "$lib/bindings";
+import type { TranscriptSegment_Serialize as TranscriptSegment } from "$lib/bindings";
 
 class Session {
-    segments_by_id = new SvelteMap<string, WhisperSegment>();
+    segments_by_id = new SvelteMap<string, TranscriptSegment>();
     current_segment_id = $state<string | null>(null);
     started_at = $state<number | null>(null);
     private reset_revision = 0;
@@ -13,7 +13,7 @@ class Session {
         this.clear();
     }
 
-    get segments(): WhisperSegment[] {
+    get segments(): TranscriptSegment[] {
         return [...this.segments_by_id.values()].sort(
             (a, b) => a.index - b.index,
         );
@@ -33,7 +33,7 @@ class Session {
         return this.current_segment_id;
     }
 
-    add_segment(seg: WhisperSegment): void {
+    add_segment(seg: TranscriptSegment): void {
         this.segments_by_id.set(seg.id, seg);
         this.current_segment_id = seg.id;
     }
@@ -57,7 +57,7 @@ class Session {
 
 export const session = new Session();
 
-export const flat_text = (segments: WhisperSegment[]): string =>
+export const flat_text = (segments: TranscriptSegment[]): string =>
     segments
         .map((s) => s.items.map((i) => i.text).join(""))
         .join("\n")

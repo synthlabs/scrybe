@@ -75,17 +75,6 @@ jobs:
               with:
                   arch: x64
 
-            - name: Install CUDA
-              if: runner.os == 'Windows'
-              uses: Jimver/cuda-toolkit@b8bf9c6c28f8a92fbb04dcfcaee872e60c57462d # v0.2.36
-              with:
-                  cuda: "13.2.0"
-                  log-file-suffix: windows.txt
-
-            - name: Create Windows CUDA resource directory
-              if: runner.os == 'Windows'
-              run: New-Item -ItemType Directory -Force -Path target/windows-cuda-redist/resources/cuda | Out-Null
-
             - name: Install locked JavaScript dependencies
               run: pnpm install --frozen-lockfile
 
@@ -140,7 +129,7 @@ jobs:
               if: runner.os == 'Windows'
               run: |
                   cargo test --locked -p scrybe_core --features asr-runtime -- --test-threads=1
-                  cargo build --locked -p scrybe_core --features asr-runtime --bin transcribe_sherpa
+                  cargo build --locked -p scrybe_core --features asr-runtime --bin transcribe_fixture
 
             - name: Packaging tests
               if: runner.os != 'macOS'

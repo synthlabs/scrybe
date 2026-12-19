@@ -12,21 +12,18 @@ import {
 
 const defaults: SettingsValues = {
     current_device: { id: "", name: "default" },
-    audio_segment_size: 15,
-    whisper_params: {
-        toggles: {
-            suppress_blanks: true,
-            token_timestamps: true,
-            single_segment: true,
-            split_on_word: false,
-            print_special: false,
-            print_progress: false,
-            tdrz_enable: false,
+    audio_segment_size: 30,
+    transcription_settings: {
+        chunk_ms: 160,
+        num_threads: 4,
+        provider: "cpu",
+        prime_silence_ms: 160,
+        endpoint: {
+            enabled: true,
+            rule1_min_trailing_silence: 2.4,
+            rule2_min_trailing_silence: 1.2,
+            rule3_min_utterance_length: 20.0,
         },
-    },
-    advanced_settings: {
-        hallucination_protection_enabled: true,
-        vad_sensitivity: "balanced",
     },
 };
 
@@ -34,11 +31,11 @@ test("settings drafts isolate values and omit unrelated app preferences", () => 
     const state = {
         ...structuredClone(defaults),
         sidebar_open: false,
-        model_path: "/models/current.bin",
+        model_path: "/models/nemotron-160ms",
     };
     const draft = settingsValues(state);
-    draft.whisper_params.toggles.single_segment = false;
-    assert.equal(state.whisper_params.toggles.single_segment, true);
+    draft.transcription_settings.num_threads = 2;
+    assert.equal(state.transcription_settings.num_threads, 4);
     assert.equal("sidebar_open" in draft, false);
     assert.equal("model_path" in draft, false);
 });
@@ -46,14 +43,17 @@ test("reconciliation adopts untouched changes while retaining individual edits",
     const draft = structuredClone(defaults),
         saved = structuredClone(defaults);
     draft.audio_segment_size = 22;
-    draft.whisper_params.toggles.print_special = true;
+    draft.transcription_settings.num_threads = 2;
     saved.current_device = { id: "mic", name: "Microphone" };
-    saved.whisper_params.toggles.split_on_word = true;
+    saved.transcription_settings.endpoint.rule2_min_trailing_silence = 1.8;
     const next = reconcileValues(draft, defaults, saved);
     assert.equal(next.audio_segment_size, 22);
     assert.deepEqual(next.current_device, saved.current_device);
-    assert.equal(next.whisper_params.toggles.print_special, true);
-    assert.equal(next.whisper_params.toggles.split_on_word, true);
+    assert.equal(next.transcription_settings.num_threads, 2);
+    assert.equal(
+        next.transcription_settings.endpoint.rule2_min_trailing_silence,
+        1.8,
+    );
 });
 test("audio device identities reconcile as a unit", () => {
     const draft = structuredClone(defaults),
@@ -69,44 +69,44 @@ test("reset restores advanced defaults but keeps the draft input", () => {
     const draft = structuredClone(defaults);
     draft.current_device = { id: "mic", name: "Microphone" };
     draft.audio_segment_size = 42;
-    draft.advanced_settings.vad_sensitivity = "strict";
-    draft.whisper_params.toggles.tdrz_enable = true;
+    draft.transcription_settings.num_threads = 8;
     const next = resetAdvanced(draft, defaults);
     assert.deepEqual(next.current_device, draft.current_device);
-    assert.equal(next.audio_segment_size, 15);
-    assert.deepEqual(next.whisper_params, defaults.whisper_params);
+    assert.equal(next.audio_segment_size, 30);
+    assert.deepEqual(
+        next.transcription_settings,
+        defaults.transcription_settings,
+    );
     assert.equal(draft.audio_segment_size, 42);
 });
 test("search matches all words across translated labels and technical aliases", () => {
     assert(
         matchesSettings(
-            "  VOICE balanced ",
-            "Voice Sensitivity",
-            "Sensitive Balanced Strict",
+            "  MODEL folder ",
+            "Model Pack",
+            "Choose sherpa onnx folder",
         ),
     );
-    assert(matchesSettings("голос", "Чувствительность к голосу"));
+    assert(matchesSettings("модель", "Модель транскрипции"));
     assert(
         matchesSettings(
-            "token_timestamps",
-            "Token Timestamps",
-            "token_timestamps",
+            "audio_segment_size",
+            "Max segment length",
+            "audio_segment_size",
         ),
     );
-    assert(
-        !matchesSettings("translation", "Voice Sensitivity", "vad_sensitivity"),
-    );
+    assert(!matchesSettings("translation", "Model Pack", "model_path"));
     assert(matchesSettings(" ", "anything"));
 });
 test("comparisons are independent of key order and paths cover both platforms", () => {
     assert(sameValues({ a: { c: 2, b: 1 } }, { a: { b: 1, c: 2 } }));
     assert(!sameValues({ a: true }, { a: false }));
     assert.equal(
-        modelFilename("C:\\Models\\ggml-base-q8_0.bin"),
-        "ggml-base-q8_0.bin",
+        modelFilename("C:\\Models\\nemotron-0.6b-160ms\\"),
+        "nemotron-0.6b-160ms",
     );
     assert.equal(
-        modelFilename("/models/ggml-tiny-q8_0.bin"),
-        "ggml-tiny-q8_0.bin",
+        modelFilename("/models/nemotron-0.6b-160ms"),
+        "nemotron-0.6b-160ms",
     );
 });

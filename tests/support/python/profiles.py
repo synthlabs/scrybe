@@ -15,10 +15,10 @@ def fixture_data(root=ROOT):
 
 def model_path(value, variable="SCRYBE_TEST_MODEL"):
     if not value:
-        raise RuntimeError(f"Set {variable} to an existing local model, or pass the corresponding pytest model option.")
+        raise RuntimeError(f"Set {variable} to an existing local sherpa-onnx model pack directory, or pass the corresponding pytest model option.")
     path = Path(value).expanduser().absolute()
-    if not path.is_file():
-        raise RuntimeError(f"{variable} is not a file: {path}")
+    if not path.is_dir():
+        raise RuntimeError(f"{variable} is not a directory: {path}")
     return str(path)
 
 def native_profile(directory, model=None, state=None, root=ROOT):

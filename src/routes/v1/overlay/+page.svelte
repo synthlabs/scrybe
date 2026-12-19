@@ -6,7 +6,7 @@
         OverlayTestState_Serialize as OverlayTestState,
         WebsocketRequest_Serialize as WebsocketRequest,
         WebsocketResponse_Serialize as WebsocketResponse,
-        WhisperSegment_Serialize as WhisperSegment,
+        TranscriptSegment_Serialize as TranscriptSegment,
     } from "$lib/bindings";
     import TextOverlay from "$lib/components/overlay/text-overlay.svelte";
     import CaptionSample from "$lib/components/overlay/caption-sample.svelte";
@@ -24,7 +24,7 @@
         revision: 0,
     });
     let test = $state<OverlayTestState>(emptyTest());
-    let segment: WhisperSegment = $state({ id: "", index: 0, items: [] });
+    let segment: TranscriptSegment = $state({ id: "", index: 0, items: [] });
     let viewport = $state({ width: 1, height: 1 });
     let now = $state(Date.now());
     const testing = $derived(

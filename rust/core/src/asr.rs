@@ -735,7 +735,17 @@ mod tests {
     }
 
     #[test]
-    fn transcript_segment_wire_format_matches_legacy_whisper_segment() {
+    fn transcript_item_deserializes_legacy_payloads_without_language() {
+        let item: TranscriptItem =
+            serde_json::from_str(r#"{"index":3,"start_time":10,"end_time":50,"text":"hello"}"#)
+                .unwrap();
+        assert_eq!(item.index, 3);
+        assert_eq!(item.text, "hello");
+        assert_eq!(item.detected_language, None);
+    }
+
+    #[test]
+    fn transcript_segment_wire_format_roundtrips_with_language_metadata() {
         let segment = TranscriptSegment {
             id: "seg-1".to_owned(),
             index: 2,
@@ -743,17 +753,13 @@ mod tests {
                 index: 0,
                 start_time: 0,
                 end_time: 120,
-                text: "Hello world".to_owned(),
-                detected_language: Some("en".to_owned()),
+                text: "Привет".to_owned(),
+                detected_language: Some("ru".to_owned()),
             }],
         };
         let wire = serde_json::to_string(&segment).unwrap();
-        let legacy: crate::whisper::WhisperSegment = serde_json::from_str(&wire).unwrap();
-        assert_eq!(legacy.id, "seg-1");
-        assert_eq!(legacy.index, 2);
-        assert_eq!(legacy.items.len(), 1);
-        assert_eq!(legacy.items[0].text, "Hello world");
-        assert_eq!(legacy.items[0].detected_language.as_deref(), Some("en"));
+        let restored: TranscriptSegment = serde_json::from_str(&wire).unwrap();
+        assert_eq!(restored, segment);
     }
 
     #[test]
@@ -764,5 +770,38 @@ mod tests {
         assert_eq!(cfg.provider, "cpu");
         assert_eq!(cfg.prime_silence_ms, DEFAULT_PRIME_SILENCE_MS);
         assert!(cfg.endpoint.enabled);
+    }
+
+    #[cfg(feature = "asr-runtime")]
+    #[test]
+    fn cancellation_flag_short_circuits_check() {
+        use std::sync::{atomic::AtomicBool, Arc};
+        let flag = Arc::new(AtomicBool::new(false));
+        assert!(!is_cancelled(Some(&flag)));
+        assert!(!is_cancelled(None));
+        flag.store(true, Ordering::Release);
+        assert!(is_cancelled(Some(&flag)));
+    }
+
+    #[cfg(feature = "asr-runtime")]
+    #[test]
+    #[ignore = "requires SCRYBE_TEST_MODEL pointing to a local sherpa-onnx pack directory; run pnpm test:inference"]
+    fn native_inference_stops_after_cancellation() {
+        use std::sync::{atomic::AtomicBool, Arc};
+        let model = std::env::var("SCRYBE_TEST_MODEL")
+            .expect("Set SCRYBE_TEST_MODEL to a local sherpa-onnx model pack directory");
+        let mut engine =
+            SherpaStreamingEngine::from_dir(&model, StreamingConfig::default()).unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/transcription/basic_en_short.wav");
+        let audio = crate::validation::load_wav_fixture(fixture).unwrap();
+        let cancelled = Arc::new(AtomicBool::new(true));
+        let result = engine
+            .accept_samples(&audio.samples, DEFAULT_SAMPLE_RATE, Some(&cancelled))
+            .unwrap();
+        assert!(
+            result.is_none(),
+            "Cancelled streaming inference returned output"
+        );
     }
 }
