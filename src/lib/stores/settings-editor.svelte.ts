@@ -49,7 +49,11 @@ class SettingsEditor {
                 internal_state.obj.transcribe_starting) &&
             (this.model !== null ||
                 this.values.current_device.id !==
-                    app_state.obj.current_device.id)
+                    app_state.obj.current_device.id ||
+                !sameValues(
+                    this.values.transcription_settings,
+                    app_state.obj.transcription_settings,
+                ))
         );
     }
     reconcile(saved: SettingsValues) {
@@ -94,12 +98,7 @@ class SettingsEditor {
         this.busy = true;
         this.error = null;
         this.error_report = null;
-        this.phase =
-            this.model?.kind === "preset"
-                ? "downloading"
-                : this.model
-                  ? "loading"
-                  : "applying";
+        this.phase = this.model ? "loading" : "applying";
         let unlisten: UnlistenFn | undefined;
         try {
             unlisten = await listen<SettingsApplyPhase>(

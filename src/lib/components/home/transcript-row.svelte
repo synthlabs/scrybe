@@ -1,11 +1,9 @@
 <script lang="ts">
-    import type {
-        WhisperSegment_Serialize as WhisperSegment,
-    } from "$lib/bindings";
+    import type { TranscriptSegment_Serialize as TranscriptSegment } from "$lib/bindings";
     import { fmt_segment_timestamp } from "$lib/stores/session.svelte";
 
     interface Props {
-        segment: WhisperSegment;
+        segment: TranscriptSegment;
         partial: boolean;
     }
 
@@ -25,7 +23,9 @@
         {text || " "}
         {#if partial}<span
                 class="text-scrybe animate-caret-blink ml-1 inline-block w-[1ch] motion-reduce:animate-none"
-                aria-hidden="true">▌</span
-            >{/if}
+                aria-hidden="true"
+            >
+                ▌
+            </span>{/if}
     </p>
 </article>

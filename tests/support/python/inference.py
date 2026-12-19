@@ -94,19 +94,11 @@ def fixture_path(name):
         raise RuntimeError("Prepare inference fixtures explicitly: pnpm setup:inference-fixtures")
     return validate_dima(path) if name == "dima_clip" else path
 
-def use_gpu():
-    return os.environ.get("SCRYBE_TEST_GPU", "").lower() in ["1", "true"]
-
 def features():
     explicit = os.environ.get("SCRYBE_TEST_FEATURES")
     if explicit:
         return explicit
-    if use_gpu() and os.name == "nt":
-        return "whisper-runtime,cuda"
-    import sys
-    if use_gpu() and sys.platform == "darwin":
-        return "whisper-runtime,coreml,metal"
-    return "whisper-runtime"
+    return "asr-runtime"
 
 def transcribe(artifacts, model, audio, extra=()):
     output = Path(artifacts) / "actual.json"
@@ -119,7 +111,7 @@ def transcribe(artifacts, model, audio, extra=()):
 
 def write_golden(path, actual):
     return save(path, {
-        "params": actual["params"], "normalized_text": actual["normalized_text"],
+        "normalized_text": actual["normalized_text"],
         "max_word_error_rate": 0.35, "min_segments": 1, "max_segments": None,
     }, indent=4)
 
