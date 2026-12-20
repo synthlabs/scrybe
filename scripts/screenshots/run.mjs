@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import {
     mkdir,
@@ -95,6 +95,33 @@ export function profileEnvironment(
     return result;
 }
 
+function signalProcessGroup(pid, signal) {
+    try {
+        process.kill(-pid, signal);
+    } catch (error) {
+        if (error.code === "ESRCH") return;
+        if (process.platform === "darwin" && error.code === "EPERM") {
+            // Darwin can return EPERM for a process group containing only zombies.
+            const processes = spawnSync(
+                "/bin/ps",
+                ["-ax", "-o", "pgid=", "-o", "state="],
+                {
+                    encoding: "utf8",
+                },
+            );
+            if (
+                processes.status === 0 &&
+                !processes.stdout.split("\n").some((line) => {
+                    const [group, state] = line.trim().split(/\s+/);
+                    return Number(group) === pid && !state?.startsWith("Z");
+                })
+            )
+                return;
+        }
+        throw error;
+    }
+}
+
 export async function stopProcess(child) {
     if (!child?.pid) return;
     if (process.platform === "win32") {
@@ -106,21 +133,13 @@ export async function stopProcess(child) {
         );
         await once(killer, "exit").catch(() => {});
     } else {
-        try {
-            process.kill(-child.pid, "SIGTERM");
-        } catch (error) {
-            if (error.code !== "ESRCH") throw error;
-        }
+        signalProcessGroup(child.pid, "SIGTERM");
         if (child.exitCode === null && child.signalCode === null)
             await Promise.race([
                 once(child, "exit"),
                 delay(3000, undefined, { ref: false }),
             ]);
-        try {
-            process.kill(-child.pid, "SIGKILL");
-        } catch (error) {
-            if (error.code !== "ESRCH") throw error;
-        }
+        signalProcessGroup(child.pid, "SIGKILL");
     }
 }
 
