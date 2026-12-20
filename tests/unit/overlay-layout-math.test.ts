@@ -93,4 +93,5 @@ test("default overlay style keeps text outline disabled", () => {
     assert.equal(DEFAULT_OVERLAY_CONFIG.style.font_size, 32);
     assert.equal(DEFAULT_OVERLAY_CONFIG.style.stroke_width, 0);
     assert.equal(DEFAULT_OVERLAY_CONFIG.style.stroke_color, "#000000");
+    assert.equal(DEFAULT_OVERLAY_CONFIG.clear_after_s, 6);
 });

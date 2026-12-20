@@ -1,10 +1,44 @@
 /** @typedef {import('../bindings').SettingsValues_Serialize} Values */
+/** @typedef {import('../bindings').SegmentationConfig_Serialize} SegmentationConfig */
+/** @typedef {'responsive' | 'balanced' | 'relaxed'} SegmentationPresetId */
+
+/** @type {Record<SegmentationPresetId, SegmentationConfig>} */
+export const SEGMENTATION_PRESETS = {
+    responsive: {
+        break_on_sentences: true,
+        pause_ms: 700,
+        max_segment_s: 20,
+        max_segment_words: 0,
+    },
+    balanced: {
+        break_on_sentences: true,
+        pause_ms: 1000,
+        max_segment_s: 45,
+        max_segment_words: 0,
+    },
+    relaxed: {
+        break_on_sentences: true,
+        pause_ms: 1800,
+        max_segment_s: 60,
+        max_segment_words: 0,
+    },
+};
+
+/** @param {SegmentationConfig} config @returns {SegmentationPresetId | 'custom'} */
+export function matchingSegmentationPreset(config) {
+    for (const [id, preset] of Object.entries(SEGMENTATION_PRESETS)) {
+        if (sameValues(config, preset)) {
+            return /** @type {SegmentationPresetId} */ (id);
+        }
+    }
+    return "custom";
+}
 
 /** @param {Values} state */
 export function settingsValues(state) {
     return structuredClone({
         current_device: state.current_device,
-        audio_segment_size: state.audio_segment_size,
+        segmentation: state.segmentation,
         transcription_settings: state.transcription_settings,
     });
 }
@@ -43,6 +77,11 @@ export function reconcileValues(draft, baseline, saved) {
     );
     return {
         ...mergeFields(draft, baseline, saved),
+        segmentation: mergeFields(
+            draft.segmentation,
+            baseline.segmentation,
+            saved.segmentation,
+        ),
         transcription_settings: {
             ...mergedStreaming,
             endpoint: mergeFields(
@@ -58,7 +97,7 @@ export function reconcileValues(draft, baseline, saved) {
 export function resetAdvanced(draft, defaults) {
     return {
         ...structuredClone(draft),
-        audio_segment_size: defaults.audio_segment_size,
+        segmentation: structuredClone(defaults.segmentation),
         transcription_settings: structuredClone(
             defaults.transcription_settings,
         ),

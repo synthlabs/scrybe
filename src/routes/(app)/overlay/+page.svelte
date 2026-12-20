@@ -211,11 +211,11 @@
     unit: string,
 )}
     <div class="control-group">
-        <Label for={`overlay-${key}`} class="control-label"
-            ><span>{label}</span><span class="measurement"
-                >{config.style[key]}{unit}</span
-            ></Label
-        >
+        <Label for={`overlay-${key}`} class="control-label">
+            <span>{label}</span><span class="measurement">
+                {config.style[key]}{unit}
+            </span>
+        </Label>
         <Slider
             id={`overlay-${key}`}
             type="single"
@@ -260,8 +260,9 @@
                     size="sm"
                     id="overlay-setup"
                     onclick={() => (setup_open = true)}
-                    >{msgs.overlay_setup()}</Button
                 >
+                    {msgs.overlay_setup()}
+                </Button>
             </div>
         </div>
         {#if !app_state.ready}<p
@@ -301,25 +302,27 @@
                             style: applyPreset(config.style, value),
                         })}
                 >
-                    <Select.Trigger id="overlay-preset" class="w-full sm:w-56"
-                        >{preset_labels[preset]()}</Select.Trigger
-                    >
+                    <Select.Trigger id="overlay-preset" class="w-full sm:w-56">
+                        {preset_labels[preset]()}
+                    </Select.Trigger>
                     <Select.Content>
                         {#if preset === "custom"}<Select.Item
                                 value="custom"
                                 label={msgs.overlay_preset_custom()}
                                 disabled
-                                >{msgs.overlay_preset_custom()}</Select.Item
-                            >{/if}
+                            >
+                                {msgs.overlay_preset_custom()}
+                            </Select.Item>{/if}
                         {#each STYLE_PRESETS as item}
                             <Select.Item
                                 value={item.id}
                                 label={preset_labels[item.id]()}
                             >
-                                <span class="preset-option"
-                                    ><span>{preset_labels[item.id]()}</span
-                                    ><span class="preset-sample"
-                                        ><TextOverlay
+                                <span class="preset-option">
+                                    <span>{preset_labels[item.id]()}</span><span
+                                        class="preset-sample"
+                                    >
+                                        <TextOverlay
                                             test_mode
                                             test_text={msgs.overlay_preset_sample()}
                                             style={{
@@ -329,9 +332,9 @@
                                             }}
                                             max_width={400}
                                             scale={0.4}
-                                        /></span
-                                    ></span
-                                >
+                                        />
+                                    </span>
+                                </span>
                             </Select.Item>
                         {/each}
                     </Select.Content>
@@ -339,9 +342,9 @@
             </div>
             <div class="basic-controls">
                 <div class="anchor-controls">
-                    <span class="control-label"
-                        >{msgs.overlay_anchor_label()}</span
-                    >
+                    <span class="control-label">
+                        {msgs.overlay_anchor_label()}
+                    </span>
                     <div
                         class="anchor-grid"
                         role="group"
@@ -374,17 +377,18 @@
                                         "center",
                                         "flex-end",
                                     ][Math.floor(index / 3)]}
-                                    ><span></span></span
                                 >
+                                    <span></span>
+                                </span>
                             </IconOption>
                         {/each}
                     </div>
                 </div>
                 <div class="appearance-controls">
                     <div class="control-group">
-                        <span class="control-label"
-                            >{msgs.overlay_align_label()}</span
-                        ><AlignButtons
+                        <span class="control-label">
+                            {msgs.overlay_align_label()}
+                        </span><AlignButtons
                             value={config.style.align}
                             onChange={(value) => style("align", value)}
                             {disabled}
@@ -398,9 +402,9 @@
                         "px",
                     )}
                     <div class="control-group">
-                        <span class="control-label"
-                            >{msgs.overlay_background_color_label()}</span
-                        ><ColorSwatches
+                        <span class="control-label">
+                            {msgs.overlay_background_color_label()}
+                        </span><ColorSwatches
                             value={config.style.background_color}
                             presets={BACKGROUND_SWATCHES}
                             label={msgs.overlay_background_color_label()}
@@ -422,6 +426,42 @@
                     )}
                 </div>
             </div>
+            <div class="timing-controls border-border mt-5 border-t pt-5">
+                <div class="control-group">
+                    <div class="control-label">
+                        <Label for="overlay-clear-after">
+                            {msgs.overlay_clear_after_label()}
+                        </Label>
+                        <span class="measurement">
+                            {config.clear_after_s === 0
+                                ? msgs.overlay_clear_after_never()
+                                : msgs.overlay_clear_after_seconds({
+                                      seconds: config.clear_after_s,
+                                  })}
+                        </span>
+                    </div>
+                    <Slider
+                        id="overlay-clear-after"
+                        type="single"
+                        value={config.clear_after_s}
+                        min={0}
+                        max={30}
+                        step={2}
+                        {disabled}
+                        aria-label={msgs.overlay_clear_after_label()}
+                        aria-valuetext={config.clear_after_s === 0
+                            ? msgs.overlay_clear_after_never()
+                            : msgs.overlay_clear_after_seconds({
+                                  seconds: config.clear_after_s,
+                              })}
+                        onValueChange={(value) =>
+                            edit({ ...config, clear_after_s: value })}
+                    />
+                    <p class="text-muted-foreground text-sm leading-5">
+                        {msgs.overlay_clear_after_desc()}
+                    </p>
+                </div>
+            </div>
         </Panel>
         <Panel
             as="div"
@@ -438,9 +478,9 @@
                 </p>
                 <div class="settings-grid">
                     <div class="control-group">
-                        <Label for="overlay-resolution"
-                            >{msgs.overlay_canvas_label()}</Label
-                        >
+                        <Label for="overlay-resolution">
+                            {msgs.overlay_canvas_label()}
+                        </Label>
                         <Select.Root
                             type="single"
                             value={resolution}
@@ -454,52 +494,54 @@
                                     canvas(item.width, item.height);
                             }}
                         >
-                            <Select.Trigger id="overlay-resolution"
-                                >{resolution === "custom"
+                            <Select.Trigger id="overlay-resolution">
+                                {resolution === "custom"
                                     ? msgs.overlay_resolution_custom()
                                     : RESOLUTION_PRESETS.find(
                                           (p) => p.id === resolution,
-                                      )?.label}</Select.Trigger
-                            >
-                            <Select.Content
-                                >{#each RESOLUTION_PRESETS as item}<Select.Item
+                                      )?.label}
+                            </Select.Trigger>
+                            <Select.Content>
+                                {#each RESOLUTION_PRESETS as item}<Select.Item
                                         value={item.id}
                                         label={item.id === "custom"
                                             ? msgs.overlay_resolution_custom()
                                             : item.label}
-                                        >{item.id === "custom"
+                                    >
+                                        {item.id === "custom"
                                             ? msgs.overlay_resolution_custom()
-                                            : item.label}</Select.Item
-                                    >{/each}</Select.Content
-                            >
+                                            : item.label}
+                                    </Select.Item>{/each}
+                            </Select.Content>
                         </Select.Root>
                     </div>
                     <div class="control-group">
-                        <Label for="overlay-guides"
-                            >{msgs.overlay_safe_zone_label()}</Label
-                        >
+                        <Label for="overlay-guides">
+                            {msgs.overlay_safe_zone_label()}
+                        </Label>
                         <Select.Root type="single" bind:value={guides}>
-                            <Select.Trigger id="overlay-guides"
-                                >{guides === "off"
+                            <Select.Trigger id="overlay-guides">
+                                {guides === "off"
                                     ? msgs.overlay_safe_zone_off()
                                     : guides === "lower_third"
                                       ? msgs.overlay_safe_zone_lower()
-                                      : msgs.overlay_safe_zone_rule()}</Select.Trigger
-                            >
-                            <Select.Content
-                                >{#each [{ id: "off", label: msgs.overlay_safe_zone_off }, { id: "rule_of_thirds", label: msgs.overlay_safe_zone_rule }, { id: "lower_third", label: msgs.overlay_safe_zone_lower }] as item}<Select.Item
+                                      : msgs.overlay_safe_zone_rule()}
+                            </Select.Trigger>
+                            <Select.Content>
+                                {#each [{ id: "off", label: msgs.overlay_safe_zone_off }, { id: "rule_of_thirds", label: msgs.overlay_safe_zone_rule }, { id: "lower_third", label: msgs.overlay_safe_zone_lower }] as item}<Select.Item
                                         value={item.id}
                                         label={item.label()}
-                                        >{item.label()}</Select.Item
-                                    >{/each}</Select.Content
-                            >
+                                    >
+                                        {item.label()}
+                                    </Select.Item>{/each}
+                            </Select.Content>
                         </Select.Root>
                     </div>
                     {#if resolution === "custom"}
                         <div class="control-group">
-                            <Label for="overlay-canvas-width"
-                                >{msgs.overlay_custom_width()}</Label
-                            ><Input
+                            <Label for="overlay-canvas-width">
+                                {msgs.overlay_custom_width()}
+                            </Label><Input
                                 id="overlay-canvas-width"
                                 type="number"
                                 min={200}
@@ -513,9 +555,9 @@
                             />
                         </div>
                         <div class="control-group">
-                            <Label for="overlay-canvas-height"
-                                >{msgs.overlay_custom_height()}</Label
-                            ><Input
+                            <Label for="overlay-canvas-height">
+                                {msgs.overlay_custom_height()}
+                            </Label><Input
                                 id="overlay-canvas-height"
                                 type="number"
                                 min={60}
@@ -531,10 +573,10 @@
                     {/if}
                     {#each [{ key: "max_width" as const, label: msgs.overlay_max_width }, { key: "x" as const, label: msgs.overlay_anchor_x }, { key: "y" as const, label: msgs.overlay_anchor_y }] as item}
                         <div class="control-group">
-                            <Label for={`overlay-layout-${item.key}`}
-                                >{item.label()}
-                                <span class="measurement">px</span></Label
-                            ><Input
+                            <Label for={`overlay-layout-${item.key}`}>
+                                {item.label()}
+                                <span class="measurement">px</span>
+                            </Label><Input
                                 id={`overlay-layout-${item.key}`}
                                 type="number"
                                 value={config.layout[item.key]}
@@ -558,10 +600,9 @@
                             ...config,
                             layout: defaultLayout(config.canvas),
                         })}
-                    ><RotateCcw
-                        class="size-4"
-                    />{msgs.overlay_reset_position()}</Button
                 >
+                    <RotateCcw class="size-4" />{msgs.overlay_reset_position()}
+                </Button>
             </Disclosure>
             <Disclosure
                 id="overlay-styling-toggle"
@@ -571,9 +612,9 @@
             >
                 <div class="settings-grid">
                     <div class="control-group">
-                        <span class="control-label"
-                            >{msgs.overlay_text_color_label()}</span
-                        ><ColorSwatches
+                        <span class="control-label">
+                            {msgs.overlay_text_color_label()}
+                        </span><ColorSwatches
                             value={config.style.text_color}
                             presets={["#ffffff", "#000000", "#e98963"]}
                             customLabel={msgs.overlay_text_color_label()}
@@ -582,9 +623,9 @@
                         />
                     </div>
                     <div class="control-group">
-                        <span class="control-label"
-                            >{msgs.overlay_background_color_label()}</span
-                        ><ColorSwatches
+                        <span class="control-label">
+                            {msgs.overlay_background_color_label()}
+                        </span><ColorSwatches
                             value={config.style.background_color}
                             presets={BACKGROUND_SWATCHES}
                             customLabel={msgs.overlay_background_color_label()}
@@ -601,9 +642,9 @@
                         "px",
                     )}
                     <div class="control-group">
-                        <span class="control-label"
-                            >{msgs.overlay_outline_color_label()}</span
-                        ><ColorSwatches
+                        <span class="control-label">
+                            {msgs.overlay_outline_color_label()}
+                        </span><ColorSwatches
                             value={config.style.stroke_color}
                             presets={["#000000", "#ffffff", "#e98963"]}
                             customLabel={msgs.overlay_outline_color_label()}
@@ -619,9 +660,9 @@
                         "px",
                     )}
                     <div class="control-group">
-                        <Label for="overlay-padding"
-                            >{msgs.overlay_padding_label()}</Label
-                        >
+                        <Label for="overlay-padding">
+                            {msgs.overlay_padding_label()}
+                        </Label>
                         <Select.Root
                             type="single"
                             value={config.style.padding}
@@ -632,20 +673,21 @@
                                     value as OverlayStyle["padding"],
                                 )}
                         >
-                            <Select.Trigger id="overlay-padding"
-                                >{config.style.padding === "none"
+                            <Select.Trigger id="overlay-padding">
+                                {config.style.padding === "none"
                                     ? msgs.overlay_padding_none()
                                     : config.style.padding === "large"
                                       ? msgs.overlay_padding_large()
-                                      : msgs.overlay_padding_normal()}</Select.Trigger
-                            >
-                            <Select.Content
-                                >{#each [{ id: "none", label: msgs.overlay_padding_none }, { id: "normal", label: msgs.overlay_padding_normal }, { id: "large", label: msgs.overlay_padding_large }] as item}<Select.Item
+                                      : msgs.overlay_padding_normal()}
+                            </Select.Trigger>
+                            <Select.Content>
+                                {#each [{ id: "none", label: msgs.overlay_padding_none }, { id: "normal", label: msgs.overlay_padding_normal }, { id: "large", label: msgs.overlay_padding_large }] as item}<Select.Item
                                         value={item.id}
                                         label={item.label()}
-                                        >{item.label()}</Select.Item
-                                    >{/each}</Select.Content
-                            >
+                                    >
+                                        {item.label()}
+                                    </Select.Item>{/each}
+                            </Select.Content>
                         </Select.Root>
                     </div>
                 </div>
@@ -667,9 +709,9 @@
                 onclick={reset}
             >
                 <RotateCcw class="size-4" aria-hidden="true" />
-                <span class="min-w-0 wrap-anywhere"
-                    >{msgs.overlay_reset_default()}</span
-                >
+                <span class="min-w-0 wrap-anywhere">
+                    {msgs.overlay_reset_default()}
+                </span>
             </Button>
             <div class="footer-commit-actions">
                 <ApplyStatus
@@ -690,8 +732,10 @@
                     variant="ghost"
                     size="sm"
                     disabled={disabled || editor.test_busy || !editor.dirty}
-                    onclick={discard}>{msgs.overlay_discard()}</Button
+                    onclick={discard}
                 >
+                    {msgs.overlay_discard()}
+                </Button>
                 <Button
                     id="overlay-apply"
                     variant="default"
@@ -699,10 +743,11 @@
                     disabled={disabled || editor.test_busy || !editor.dirty}
                     aria-busy={editor.busy}
                     onclick={apply}
-                    >{editor.busy
-                        ? msgs.overlay_applying()
-                        : msgs.overlay_apply()}</Button
                 >
+                    {editor.busy
+                        ? msgs.overlay_applying()
+                        : msgs.overlay_apply()}
+                </Button>
             </div>
         </div>
     </footer>
@@ -710,11 +755,11 @@
 
 <Sheet.Root bind:open={setup_open}>
     <Sheet.Content class="flex w-full flex-col overflow-y-auto sm:max-w-lg">
-        <Sheet.Header class="pr-8"
-            ><Sheet.Title>{msgs.overlay_setup()}</Sheet.Title><Sheet.Description
-                >{msgs.overlay_setup_intro()}</Sheet.Description
-            ></Sheet.Header
-        >
+        <Sheet.Header class="pr-8">
+            <Sheet.Title>{msgs.overlay_setup()}</Sheet.Title><Sheet.Description>
+                {msgs.overlay_setup_intro()}
+            </Sheet.Description>
+        </Sheet.Header>
         <ol class="setup-steps">
             <li>{msgs.overlay_setup_step1()}</li>
             <li>
@@ -722,12 +767,17 @@
                 <div class="my-3 flex flex-wrap gap-2">
                     <code
                         class="rounded-md border p-2 text-xs break-all select-all"
-                        >{URL}</code
-                    ><Button variant="outline" size="sm" onclick={copyUrl}
-                        >{copied
-                            ? msgs.overlay_url_copied()
-                            : msgs.overlay_copy_url()}</Button
                     >
+                        {URL}
+                    </code><Button
+                        variant="outline"
+                        size="sm"
+                        onclick={copyUrl}
+                    >
+                        {copied
+                            ? msgs.overlay_url_copied()
+                            : msgs.overlay_copy_url()}
+                    </Button>
                 </div>
             </li>
             <li>
@@ -744,9 +794,9 @@
             <li>{msgs.overlay_setup_step4()}</li>
         </ol>
         <section class="border-border grid gap-3 border-t pt-4">
-            <Label for="overlay-test-text"
-                >{msgs.overlay_test_text_label()}</Label
-            >
+            <Label for="overlay-test-text">
+                {msgs.overlay_test_text_label()}
+            </Label>
             <Input
                 id="overlay-test-text"
                 value={editor.sample_text}
@@ -767,12 +817,13 @@
                     editor.test_busy ||
                     (!testing && !editor.sample_text.trim())}
                 onclick={testAction}
-                >{testing
+            >
+                {testing
                     ? msgs.overlay_stop_test()
                     : editor.dirty
                       ? msgs.overlay_test_changes()
-                      : msgs.overlay_test()}</Button
-            >
+                      : msgs.overlay_test()}
+            </Button>
             {#if testing}<p class="text-muted-foreground text-xs">
                     {msgs.overlay_testing({ seconds: remaining })}
                 </p>{/if}

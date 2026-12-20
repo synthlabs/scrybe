@@ -183,10 +183,10 @@ test("Settings defaults, drafts, models, audio devices and recovery", async ({
     await contrastReport("default");
     await layoutCheck("default");
 
-    await input("audio_segment_size");
+    await input("pause_ms");
     assert(
         await evaluate(
-            `!!document.querySelector('[data-settings-control="segment-size"]')`,
+            `!!document.querySelector('[data-settings-control="pause-ms"]')`,
         ),
     );
     assert.equal(
@@ -208,16 +208,16 @@ test("Settings defaults, drafts, models, audio devices and recovery", async ({
         ),
         "false",
     );
-    await editor(
-        "edit({...window.settingsModule.settings_editor.values,audio_segment_size:31})",
-    );
+    await clickControl("#settings-segmentation-responsive");
+    assert.equal(await editor("values.segmentation.pause_ms"), 700);
+    assert.equal(await editor("values.segmentation.max_segment_s"), 20);
     await navigate("/overlay");
     await navigate("/settings");
-    assert.equal(await editor("values.audio_segment_size"), 31);
+    assert.equal(await editor("values.segmentation.pause_ms"), 700);
     await clickControl("#settings-discard");
     assert.equal(await editor("dirty"), false);
     await editor(
-        "edit({...window.settingsModule.settings_editor.values,audio_segment_size:31})",
+        "edit({...window.settingsModule.settings_editor.values,segmentation:{...window.settingsModule.settings_editor.values.segmentation,pause_ms:700}})",
     );
     await evaluate(
         `window.fixtureStates.internal_state.obj.transcribe_running=true`,
@@ -225,7 +225,7 @@ test("Settings defaults, drafts, models, audio devices and recovery", async ({
     assert.equal(await editor("requires_stop"), false);
     await clickControl("#settings-apply");
     await until(() => editor("busy === false"), "Apply did not finish");
-    assert.equal(await applied("audio_segment_size"), 31);
+    assert.equal(await applied("segmentation.pause_ms"), 700);
     await editor(
         'edit({...window.settingsModule.settings_editor.values,current_device:{id:"mic-0",name:"Studio Microphone"}})',
     );
@@ -249,8 +249,14 @@ test("Settings defaults, drafts, models, audio devices and recovery", async ({
             `document.querySelector('[data-settings-active-model-version]')?.textContent.includes('2026-01')`,
         ),
     );
-    assert.equal(await evaluate(`document.querySelector('#settings-choose-file')`), null);
-    assert.equal(await evaluate(`document.querySelector('#settings-copy-path')`), null);
+    assert.equal(
+        await evaluate(`document.querySelector('#settings-choose-file')`),
+        null,
+    );
+    assert.equal(
+        await evaluate(`document.querySelector('#settings-copy-path')`),
+        null,
+    );
 
     // Switching to Russian stages a managed selection and applies cleanly.
     await clickControl("#settings-model-ru");
@@ -271,7 +277,9 @@ test("Settings defaults, drafts, models, audio devices and recovery", async ({
     await clickControl("#settings-model-custom");
     assert.equal(await editor("dirty"), false);
     assert(
-        await evaluate(`!!document.querySelector('[data-settings-custom-hint]')`),
+        await evaluate(
+            `!!document.querySelector('[data-settings-custom-hint]')`,
+        ),
     );
     await evaluate(`window.fixtureFile='/models/ru-zipformer'`);
     await clickControl("#settings-choose-file");
@@ -279,13 +287,13 @@ test("Settings defaults, drafts, models, audio devices and recovery", async ({
     assert.equal(await editor("model.path"), "/models/ru-zipformer");
     assert.equal(await applied("model_source.kind"), "managed");
     await editor(
-        "edit({...window.settingsModule.settings_editor.values,audio_segment_size:22})",
+        "edit({...window.settingsModule.settings_editor.values,segmentation:{...window.settingsModule.settings_editor.values.segmentation,pause_ms:1400}})",
     );
     await evaluate(`window.fixtureFailure='apply_settings'`);
     await clickControl("#settings-apply");
     await until(() => editor("busy === false"), "Failed apply did not finish");
     assert.equal(await editor("dirty"), true);
-    assert.equal(await applied("audio_segment_size"), 31);
+    assert.equal(await applied("segmentation.pause_ms"), 700);
     assert.equal(await applied("model_source.kind"), "managed");
     assert(await evaluate(`!!document.querySelector('[data-settings-error]')`));
     await evaluate(`window.fixtureFailure=null;window.deferApply=true`);
@@ -310,25 +318,23 @@ test("Settings defaults, drafts, models, audio devices and recovery", async ({
     await until(() => editor("busy === false"), "Apply did not finish");
     assert.equal(await applied("model_source.kind"), "custom");
     assert.equal(await applied("model_path"), "/models/ru-zipformer");
-    assert.equal(await applied("audio_segment_size"), 22);
+    assert.equal(await applied("segmentation.pause_ms"), 1400);
     assert.equal(await applied("overlay_config.style.font_size"), 77);
     assert.equal(await editor("dirty"), false);
     await editor(
-        'edit({...window.settingsModule.settings_editor.values,current_device:{id:"mic-0",name:"Studio Microphone"},audio_segment_size:48})',
+        'edit({...window.settingsModule.settings_editor.values,current_device:{id:"mic-0",name:"Studio Microphone"},segmentation:{...window.settingsModule.settings_editor.values.segmentation,pause_ms:2200}})',
     );
-    await editor(
-        'chooseModel({kind:"custom",path:"/models/nemotron-80ms"})',
-    );
+    await editor('chooseModel({kind:"custom",path:"/models/nemotron-80ms"})');
     await clickControl("#settings-reset");
     assert.equal(await editor("values.current_device.id"), "mic-0");
     assert.equal(await editor("model.path"), "/models/nemotron-80ms");
-    assert.equal(await editor("values.audio_segment_size"), 30);
+    assert.equal(await editor("values.segmentation.pause_ms"), 1000);
     await clickControl("#settings-discard");
     await editor(
-        "edit({...window.settingsModule.settings_editor.values,audio_segment_size:42})",
+        "edit({...window.settingsModule.settings_editor.values,segmentation:{...window.settingsModule.settings_editor.values.segmentation,pause_ms:1900}})",
     );
     await reload();
-    assert.equal(await editor("values.audio_segment_size"), 22);
+    assert.equal(await editor("values.segmentation.pause_ms"), 1400);
     assert.equal(await editor("dirty"), false);
     await evaluate(`window.fixtureFile='/models/nemotron-80ms'`);
     await clickControl("#settings-choose-file");
@@ -560,7 +566,7 @@ for (const [locale, width, height, font, reduced] of [
             await app.page.goto("/settings");
             await initialize();
             await evaluate(
-                "window.applied = JSON.parse(JSON.stringify(window.fixtureStates.app_state.obj)); window.applied.sidebar_open=false;window.applied.audio_segment_size=22;window.applied.model_source={kind:'managed',language:'en'};window.applied.model_path='/data/models/transcription/packs/en/nemotron-en-0.6b-160ms-int8-2026-01';window.applied.overlay_config.style.font_size=77;localStorage.setItem('fixture-settings',JSON.stringify(window.applied));",
+                "window.applied = JSON.parse(JSON.stringify(window.fixtureStates.app_state.obj)); window.applied.sidebar_open=false;window.applied.segmentation.pause_ms=700;window.applied.model_source={kind:'managed',language:'en'};window.applied.model_path='/data/models/transcription/packs/en/nemotron-en-0.6b-160ms-int8-2026-01';window.applied.overlay_config.style.font_size=77;localStorage.setItem('fixture-settings',JSON.stringify(window.applied));",
             );
             await evaluate(
                 `localStorage.setItem('PARAGLIDE_LOCALE',${JSON.stringify(locale)})`,

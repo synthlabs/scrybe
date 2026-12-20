@@ -13,6 +13,7 @@
     import * as Select from "$lib/components/ui/select/index.ts";
     import * as ToggleGroup from "$lib/components/ui/toggle-group/index.ts";
     import Disclosure from "$lib/components/overlay/disclosure.svelte";
+    import ToggleField from "$lib/components/settings/toggle-field.svelte";
     import ApplyStatus from "$lib/components/console/apply-status.svelte";
     import { CheckTrace, IconMorph, IconMorphLayer } from "$utils/motion";
     import { Panel } from "$lib/components/ui/panel/index.ts";
@@ -33,9 +34,12 @@
         type ModelMode,
     } from "$lib/stores/settings-editor.svelte";
     import {
+        SEGMENTATION_PRESETS,
+        matchingSegmentationPreset,
         matchesSettings,
         modelFilename,
         settingsValues,
+        type SegmentationPresetId,
     } from "$lib/settings/values.js";
     import { showActionError } from "$lib/home-errors";
     import { m as msgs } from "$lib/paraglide/messages";
@@ -120,6 +124,29 @@
         { value: "ru", label: msgs.settings_model_option_russian },
         { value: "custom", label: msgs.settings_model_option_custom },
     ];
+    const segmentation_preset_options: {
+        value: SegmentationPresetId;
+        label: () => string;
+    }[] = [
+        {
+            value: "responsive",
+            label: msgs.settings_segmentation_preset_responsive,
+        },
+        {
+            value: "balanced",
+            label: msgs.settings_segmentation_preset_balanced,
+        },
+        {
+            value: "relaxed",
+            label: msgs.settings_segmentation_preset_relaxed,
+        },
+    ];
+    const active_segmentation_preset = $derived(
+        matchingSegmentationPreset(values.segmentation),
+    );
+    const pause_seconds_label = $derived(
+        (values.segmentation.pause_ms / 1000).toFixed(1),
+    );
     const error_messages: Record<SettingsErrorKind, () => string> = {
         busy: msgs.settings_error_busy,
         model_busy: msgs.settings_error_model_busy,
@@ -143,13 +170,51 @@
             "audio input output playback source microphone current_device",
         ),
     );
-    const segment_match = $derived(
+    const preset_match = $derived(
         match(
             msgs.settings_audio_heading(),
-            msgs.settings_audio_segment_size(),
-            msgs.settings_segment_desc(),
-            "audio_segment_size buffer duration",
+            msgs.settings_segmentation_heading(),
+            msgs.settings_segmentation_desc(),
+            msgs.settings_segmentation_preset_responsive(),
+            msgs.settings_segmentation_preset_balanced(),
+            msgs.settings_segmentation_preset_relaxed(),
+            "segmentation preset breaks",
         ),
+    );
+    const sentence_match = $derived(
+        match(
+            msgs.settings_audio_heading(),
+            msgs.settings_break_on_sentences(),
+            msgs.settings_break_on_sentences_desc(),
+            "break_on_sentences sentence punctuation",
+        ),
+    );
+    const pause_match = $derived(
+        match(
+            msgs.settings_audio_heading(),
+            msgs.settings_pause_break_delay(),
+            msgs.settings_pause_break_delay_desc(),
+            "pause_ms pause silence",
+        ),
+    );
+    const max_duration_match = $derived(
+        match(
+            msgs.settings_audio_heading(),
+            msgs.settings_max_segment_duration(),
+            msgs.settings_max_segment_duration_desc(),
+            "max_segment_s duration buffer",
+        ),
+    );
+    const max_words_match = $derived(
+        match(
+            msgs.settings_audio_heading(),
+            msgs.settings_max_segment_words(),
+            msgs.settings_max_segment_words_desc(),
+            "max_segment_words words",
+        ),
+    );
+    const advanced_segment_match = $derived(
+        sentence_match || pause_match || max_duration_match || max_words_match,
     );
     const model_match = $derived(
         match(
@@ -178,7 +243,11 @@
         ),
     );
     const any_match = $derived(
-        audio_match || segment_match || model_match || support_match,
+        audio_match ||
+            preset_match ||
+            advanced_segment_match ||
+            model_match ||
+            support_match,
     );
 
     $effect(() => {
@@ -243,6 +312,36 @@
                 ...values,
                 current_device: savedAudioDevice(device),
             });
+    }
+    function editSegmentation(patch: Partial<typeof values.segmentation>) {
+        editor.edit({
+            ...values,
+            segmentation: {
+                ...values.segmentation,
+                ...patch,
+            },
+        });
+    }
+    function changeSegmentationPreset(next: string) {
+        if (
+            next === "responsive" ||
+            next === "balanced" ||
+            next === "relaxed"
+        ) {
+            editor.edit({
+                ...values,
+                segmentation: { ...SEGMENTATION_PRESETS[next] },
+            });
+        }
+    }
+    function changeMaxWords(raw: number) {
+        const snapped =
+            raw === 5
+                ? values.segmentation.max_segment_words === 0
+                    ? 10
+                    : 0
+                : raw;
+        editSegmentation({ max_segment_words: snapped });
     }
     async function chooseModelDirectory() {
         try {
@@ -350,7 +449,7 @@
                 </Button>
             </div>
         {/if}
-        {#if audio_match || segment_match}
+        {#if audio_match || preset_match || advanced_segment_match}
             <Panel
                 aria-labelledby="settings-audio-heading"
                 class="mb-7"
@@ -468,7 +567,50 @@
                             </p>{/if}
                     </div>
                 {/if}
-                {#if segment_match}
+                {#if preset_match}
+                    <div
+                        class="mb-5 grid grid-cols-1 gap-3"
+                        data-settings-control="segmentation-preset"
+                    >
+                        <div class="flex items-baseline justify-between gap-4">
+                            <Label>
+                                {msgs.settings_segmentation_heading()}
+                            </Label>
+                            {#if active_segmentation_preset === "custom"}
+                                <span
+                                    class="text-muted-foreground shrink-0 font-mono text-xs"
+                                    data-segmentation-custom
+                                >
+                                    {msgs.settings_segmentation_preset_custom()}
+                                </span>
+                            {/if}
+                        </div>
+                        <ToggleGroup.Root
+                            type="single"
+                            value={active_segmentation_preset === "custom"
+                                ? ""
+                                : active_segmentation_preset}
+                            onValueChange={changeSegmentationPreset}
+                            {disabled}
+                            aria-label={msgs.settings_segmentation_heading()}
+                            class="h-auto w-fit max-w-full flex-wrap"
+                        >
+                            {#each segmentation_preset_options as option (option.value)}
+                                <ToggleGroup.Item
+                                    id={`settings-segmentation-${option.value}`}
+                                    value={option.value}
+                                    class="h-auto px-3 py-1.5 text-sm"
+                                >
+                                    {option.label()}
+                                </ToggleGroup.Item>
+                            {/each}
+                        </ToggleGroup.Root>
+                        <p class="text-muted-foreground text-sm leading-5">
+                            {msgs.settings_segmentation_desc()}
+                        </p>
+                    </div>
+                {/if}
+                {#if advanced_segment_match}
                     <Disclosure
                         id="settings-audio-advanced"
                         title={msgs.settings_advanced()}
@@ -478,45 +620,161 @@
                             if (!searching) editor.audio_open = open;
                         }}
                     >
-                        <div
-                            class="grid grid-cols-1 gap-3"
-                            data-settings-control="segment-size"
-                        >
-                            <div
-                                class="flex items-baseline justify-between gap-4"
-                            >
-                                <Label for="segment-size">
-                                    {msgs.settings_audio_segment_size()}
-                                </Label>
-                                <span
-                                    class="text-muted-foreground shrink-0 font-mono text-xs"
+                        <div class="grid grid-cols-1 gap-5">
+                            {#if sentence_match}
+                                <ToggleField
+                                    id="break-on-sentences"
+                                    label={msgs.settings_break_on_sentences()}
+                                    description={msgs.settings_break_on_sentences_desc()}
+                                    checked={values.segmentation
+                                        .break_on_sentences}
+                                    {disabled}
+                                    onchange={(checked) =>
+                                        editSegmentation({
+                                            break_on_sentences: checked,
+                                        })}
+                                />
+                            {/if}
+                            {#if pause_match}
+                                <div
+                                    class="grid grid-cols-1 gap-3"
+                                    data-settings-control="pause-ms"
                                 >
-                                    {msgs.settings_seconds({
-                                        seconds: values.audio_segment_size,
-                                    })}
-                                </span>
-                            </div>
-                            <Slider
-                                id="segment-size"
-                                type="single"
-                                value={values.audio_segment_size}
-                                min={5}
-                                max={60}
-                                step={1}
-                                {disabled}
-                                aria-label={msgs.settings_audio_segment_size()}
-                                aria-valuetext={msgs.settings_seconds({
-                                    seconds: values.audio_segment_size,
-                                })}
-                                onValueChange={(value) =>
-                                    editor.edit({
-                                        ...values,
-                                        audio_segment_size: value,
-                                    })}
-                            />
-                            <p class="text-muted-foreground text-sm leading-5">
-                                {msgs.settings_segment_desc()}
-                            </p>
+                                    <div
+                                        class="flex items-baseline justify-between gap-4"
+                                    >
+                                        <Label for="pause-ms">
+                                            {msgs.settings_pause_break_delay()}
+                                        </Label>
+                                        <span
+                                            class="text-muted-foreground shrink-0 font-mono text-xs"
+                                        >
+                                            {msgs.settings_seconds({
+                                                seconds: pause_seconds_label,
+                                            })}
+                                        </span>
+                                    </div>
+                                    <Slider
+                                        id="pause-ms"
+                                        type="single"
+                                        value={values.segmentation.pause_ms}
+                                        min={400}
+                                        max={3000}
+                                        step={100}
+                                        {disabled}
+                                        aria-label={msgs.settings_pause_break_delay()}
+                                        aria-valuetext={msgs.settings_seconds({
+                                            seconds: pause_seconds_label,
+                                        })}
+                                        onValueChange={(value) =>
+                                            editSegmentation({
+                                                pause_ms: value,
+                                            })}
+                                    />
+                                    <p
+                                        class="text-muted-foreground text-sm leading-5"
+                                    >
+                                        {msgs.settings_pause_break_delay_desc()}
+                                    </p>
+                                </div>
+                            {/if}
+                            {#if max_duration_match}
+                                <div
+                                    class="grid grid-cols-1 gap-3"
+                                    data-settings-control="max-segment-s"
+                                >
+                                    <div
+                                        class="flex items-baseline justify-between gap-4"
+                                    >
+                                        <Label for="max-segment-s">
+                                            {msgs.settings_max_segment_duration()}
+                                        </Label>
+                                        <span
+                                            class="text-muted-foreground shrink-0 font-mono text-xs"
+                                        >
+                                            {msgs.settings_seconds({
+                                                seconds:
+                                                    values.segmentation
+                                                        .max_segment_s,
+                                            })}
+                                        </span>
+                                    </div>
+                                    <Slider
+                                        id="max-segment-s"
+                                        type="single"
+                                        value={values.segmentation
+                                            .max_segment_s}
+                                        min={10}
+                                        max={90}
+                                        step={5}
+                                        {disabled}
+                                        aria-label={msgs.settings_max_segment_duration()}
+                                        aria-valuetext={msgs.settings_seconds({
+                                            seconds:
+                                                values.segmentation
+                                                    .max_segment_s,
+                                        })}
+                                        onValueChange={(value) =>
+                                            editSegmentation({
+                                                max_segment_s: value,
+                                            })}
+                                    />
+                                    <p
+                                        class="text-muted-foreground text-sm leading-5"
+                                    >
+                                        {msgs.settings_max_segment_duration_desc()}
+                                    </p>
+                                </div>
+                            {/if}
+                            {#if max_words_match}
+                                <div
+                                    class="grid grid-cols-1 gap-3"
+                                    data-settings-control="max-segment-words"
+                                >
+                                    <div
+                                        class="flex items-baseline justify-between gap-4"
+                                    >
+                                        <Label for="max-segment-words">
+                                            {msgs.settings_max_segment_words()}
+                                        </Label>
+                                        <span
+                                            class="text-muted-foreground shrink-0 font-mono text-xs"
+                                        >
+                                            {values.segmentation
+                                                .max_segment_words === 0
+                                                ? msgs.settings_off()
+                                                : msgs.settings_words({
+                                                      words: values.segmentation
+                                                          .max_segment_words,
+                                                  })}
+                                        </span>
+                                    </div>
+                                    <Slider
+                                        id="max-segment-words"
+                                        type="single"
+                                        value={values.segmentation
+                                            .max_segment_words}
+                                        min={0}
+                                        max={80}
+                                        step={5}
+                                        {disabled}
+                                        aria-label={msgs.settings_max_segment_words()}
+                                        aria-valuetext={values.segmentation
+                                            .max_segment_words === 0
+                                            ? msgs.settings_off()
+                                            : msgs.settings_words({
+                                                  words: values.segmentation
+                                                      .max_segment_words,
+                                              })}
+                                        onValueChange={changeMaxWords}
+                                    />
+                                    <p
+                                        class="text-muted-foreground text-sm leading-5"
+                                    >
+                                        {msgs.settings_max_segment_words_desc()}
+                                    </p>
+                                </div>
+                            {/if}
                         </div>
                     </Disclosure>
                 {/if}

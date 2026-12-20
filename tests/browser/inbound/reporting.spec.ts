@@ -141,7 +141,7 @@ test("Report retries, reviewed diagnostics, inline recovery and global errors", 
         `JSON.stringify(window.fixtureStates.app_state.obj)`,
     );
     await evaluate(
-        `(async()=>{window.fixtureFailure='apply_settings';window.fixtureErrorKind='model_busy';window.settingsModule.settings_editor.edit({...window.settingsModule.settings_editor.values,audio_segment_size:22});await window.settingsModule.settings_editor.apply()})()`,
+        `(async()=>{window.fixtureFailure='apply_settings';window.fixtureErrorKind='model_busy';window.settingsModule.settings_editor.edit({...window.settingsModule.settings_editor.values,segmentation:{...window.settingsModule.settings_editor.values.segmentation,pause_ms:700}});await window.settingsModule.settings_editor.apply()})()`,
     );
     assert.equal(await notificationCount(), 0);
     assert.equal(

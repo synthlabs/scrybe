@@ -6,231 +6,153 @@ import type { InvokeOptions } from "@tauri-apps/api/core";
 
 /** Commands */
 export const commands = {
-    startTranscribe: (
-        request: SessionRequest | null,
-        options?: InvokeOptions,
-    ) =>
-        typedError<null, SessionError>(
-            __TAURI_INVOKE("start_transcribe", { request }, options),
-        ),
-    stopTranscribe: (request: SessionRequest | null, options?: InvokeOptions) =>
-        __TAURI_INVOKE<void>("stop_transcribe", { request }, options),
-    newSession: (request: SessionRequest | null, options?: InvokeOptions) =>
-        __TAURI_INVOKE<SessionReset>("new_session", { request }, options),
-    getTranscribeRunning: (options?: InvokeOptions) =>
-        __TAURI_INVOKE<boolean>("get_transcribe_running", undefined, options),
-    getAudioDevices: (options?: InvokeOptions) =>
-        typedError<AudioDeviceOption_Serialize[], AudioError>(
-            __TAURI_INVOKE("get_audio_devices", undefined, options),
-        ),
-    applySettings: (
-        request: SettingsRequest_Deserialize,
-        options?: InvokeOptions,
-    ) =>
-        typedError<SettingsSnapshot_Serialize, SettingsError>(
-            __TAURI_INVOKE("apply_settings", { request }, options),
-        ),
-    emitState: (name: string, options?: InvokeOptions) =>
-        __TAURI_INVOKE<boolean>("emit_state", { name }, options),
-    subscribeState: (
-        name: string,
-        channel: Channel<SyncMessage>,
-        mode: DeliveryMode | null,
-        options?: InvokeOptions,
-    ) =>
-        typedError<string, SyncError>(
-            __TAURI_INVOKE("subscribe_state", { name, channel, mode }, options),
-        ),
-    unsubscribeState: (
-        name: string,
-        subscriberId: string,
-        options?: InvokeOptions,
-    ) =>
-        typedError<boolean, SyncError>(
-            __TAURI_INVOKE(
-                "unsubscribe_state",
-                { name, subscriberId },
-                options,
-            ),
-        ),
-    snapshotState: (
-        name: string,
-        subscriberId: string | null,
-        options?: InvokeOptions,
-    ) =>
-        typedError<StateSnapshot, SyncError>(
-            __TAURI_INVOKE("snapshot_state", { name, subscriberId }, options),
-        ),
-    updateState: (state: StateUpdate_Deserialize, options?: InvokeOptions) =>
-        typedError<UpdateOutcome_Serialize, SyncError>(
-            __TAURI_INVOKE("update_state", { state }, options),
-        ),
-    startOverlayTest: (
-        config: OverlayConfig_Deserialize,
-        text: string,
-        options?: InvokeOptions,
-    ) =>
-        typedError<OverlayTestState_Serialize, string>(
-            __TAURI_INVOKE("start_overlay_test", { config, text }, options),
-        ),
-    updateOverlayTest: (
-        id: string,
-        revision: number,
-        config: OverlayConfig_Deserialize,
-        text: string,
-        options?: InvokeOptions,
-    ) =>
-        __TAURI_INVOKE<boolean>(
-            "update_overlay_test",
-            { id, revision, config, text },
-            options,
-        ),
-    stopOverlayTest: (id: string, options?: InvokeOptions) =>
-        __TAURI_INVOKE<boolean>("stop_overlay_test", { id }, options),
-    relaunchAfterUpdate: (options?: InvokeOptions) =>
-        __TAURI_INVOKE<void>("relaunch_after_update", undefined, options),
+	startTranscribe: (request: SessionRequest | null, options?: InvokeOptions) => typedError<null, SessionError>(__TAURI_INVOKE("start_transcribe", { request }, options)),
+	stopTranscribe: (request: SessionRequest | null, options?: InvokeOptions) => __TAURI_INVOKE<void>("stop_transcribe", { request }, options),
+	newSession: (request: SessionRequest | null, options?: InvokeOptions) => __TAURI_INVOKE<SessionReset>("new_session", { request }, options),
+	getTranscribeRunning: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("get_transcribe_running", undefined, options),
+	getAudioDevices: (options?: InvokeOptions) => typedError<AudioDeviceOption_Serialize[], AudioError>(__TAURI_INVOKE("get_audio_devices", undefined, options)),
+	applySettings: (request: SettingsRequest_Deserialize, options?: InvokeOptions) => typedError<SettingsSnapshot_Serialize, SettingsError>(__TAURI_INVOKE("apply_settings", { request }, options)),
+	emitState: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("emit_state", { name }, options),
+	subscribeState: (name: string, channel: Channel<SyncMessage>, mode: DeliveryMode | null, options?: InvokeOptions) => typedError<string, SyncError>(__TAURI_INVOKE("subscribe_state", { name, channel, mode }, options)),
+	unsubscribeState: (name: string, subscriberId: string, options?: InvokeOptions) => typedError<boolean, SyncError>(__TAURI_INVOKE("unsubscribe_state", { name, subscriberId }, options)),
+	snapshotState: (name: string, subscriberId: string | null, options?: InvokeOptions) => typedError<StateSnapshot, SyncError>(__TAURI_INVOKE("snapshot_state", { name, subscriberId }, options)),
+	updateState: (state: StateUpdate_Deserialize, options?: InvokeOptions) => typedError<UpdateOutcome_Serialize, SyncError>(__TAURI_INVOKE("update_state", { state }, options)),
+	startOverlayTest: (config: OverlayConfig_Deserialize, text: string, options?: InvokeOptions) => typedError<OverlayTestState_Serialize, string>(__TAURI_INVOKE("start_overlay_test", { config, text }, options)),
+	updateOverlayTest: (id: string, revision: number, config: OverlayConfig_Deserialize, text: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("update_overlay_test", { id, revision, config, text }, options),
+	stopOverlayTest: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("stop_overlay_test", { id }, options),
+	relaunchAfterUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<void>("relaunch_after_update", undefined, options),
 };
 
 /* Types */
 export type AppState = AppState_Serialize | AppState_Deserialize;
 
 export type AppState_Deserialize = {
-    current_device: AudioDevice_Deserialize;
-    audio_format: AudioFormat_Deserialize;
-    model_source: ModelSource;
-    model_path: string;
-    audio_segment_size: number;
-    sidebar_open: boolean;
-    overlay_config: OverlayConfig_Deserialize;
-    home_right_rail: HomeRightRailSettings_Deserialize;
-    transcription_settings: StreamingConfig_Deserialize;
+	current_device: AudioDevice_Deserialize,
+	audio_format: AudioFormat_Deserialize,
+	model_source: ModelSource,
+	model_path: string,
+	segmentation: SegmentationConfig_Deserialize,
+	sidebar_open: boolean,
+	overlay_config: OverlayConfig_Deserialize,
+	home_right_rail: HomeRightRailSettings_Deserialize,
+	transcription_settings: StreamingConfig_Deserialize,
 };
 
 export type AppState_Serialize = {
-    current_device: AudioDevice_Serialize;
-    audio_format: AudioFormat_Serialize;
-    model_source: ModelSource;
-    model_path: string;
-    audio_segment_size: number;
-    sidebar_open: boolean;
-    overlay_config: OverlayConfig_Serialize;
-    home_right_rail: HomeRightRailSettings_Serialize;
-    transcription_settings: StreamingConfig_Serialize;
+	current_device: AudioDevice_Serialize,
+	audio_format: AudioFormat_Serialize,
+	model_source: ModelSource,
+	model_path: string,
+	segmentation: SegmentationConfig_Serialize,
+	sidebar_open: boolean,
+	overlay_config: OverlayConfig_Serialize,
+	home_right_rail: HomeRightRailSettings_Serialize,
+	transcription_settings: StreamingConfig_Serialize,
 };
 
-export type AsrRuntimeState =
-    AsrRuntimeState_Serialize | AsrRuntimeState_Deserialize;
+export type AsrRuntimeState = AsrRuntimeState_Serialize | AsrRuntimeState_Deserialize;
 
 export type AsrRuntimeState_Deserialize = {
-    status?: AsrRuntimeStatus;
-    provider?: string;
-    model_name?: string;
-    model_version?: string;
-    model_id?: string;
-    reason?: string;
+	status?: AsrRuntimeStatus,
+	provider?: string,
+	model_name?: string,
+	model_version?: string,
+	model_id?: string,
+	reason?: string,
 };
 
 export type AsrRuntimeState_Serialize = {
-    status: AsrRuntimeStatus;
-    provider: string;
-    model_name: string;
-    model_version: string;
-    model_id: string;
-    reason: string;
+	status: AsrRuntimeStatus,
+	provider: string,
+	model_name: string,
+	model_version: string,
+	model_id: string,
+	reason: string,
 };
 
-export type AsrRuntimeStatus =
-    "unconfigured" | "downloading" | "loading" | "ready" | "unavailable";
+export type AsrRuntimeStatus = "unconfigured" | "downloading" | "loading" | "ready" | "unavailable";
 
 export type AudioCaptureFailure = {
-    run_id: string;
-    device_id: string;
-    error: AudioError;
+	run_id: string,
+	device_id: string,
+	error: AudioError,
 };
 
 export type AudioDevice = AudioDevice_Serialize | AudioDevice_Deserialize;
 
-export type AudioDeviceOption =
-    AudioDeviceOption_Serialize | AudioDeviceOption_Deserialize;
+export type AudioDeviceOption = AudioDeviceOption_Serialize | AudioDeviceOption_Deserialize;
 
 export type AudioDeviceOption_Deserialize = {
-    id: string;
-    name: string;
-    kind?: AudioSourceKind | null;
-    is_default: boolean;
+	id: string,
+	name: string,
+	kind?: AudioSourceKind | null,
+	is_default: boolean,
 };
 
 export type AudioDeviceOption_Serialize = {
-    id: string;
-    name: string;
-    kind: AudioSourceKind | null;
-    is_default: boolean;
+	id: string,
+	name: string,
+	kind: AudioSourceKind | null,
+	is_default: boolean,
 };
 
 export type AudioDevice_Deserialize = {
-    name?: string;
-    id?: string;
+	name?: string,
+	id?: string,
 };
 
 export type AudioDevice_Serialize = {
-    name: string;
-    id: string;
+	name: string,
+	id: string,
 };
 
 export type AudioError = {
-    kind: AudioErrorKind;
-    details: string;
+	kind: AudioErrorKind,
+	details: string,
 };
 
-export type AudioErrorKind =
-    | "service_unavailable"
-    | "device_unavailable"
-    | "unsupported_device"
-    | "stream_failed"
-    | "timeout"
-    | "cancelled";
+export type AudioErrorKind = "service_unavailable" | "device_unavailable" | "unsupported_device" | "stream_failed" | "timeout" | "cancelled";
 
 export type AudioFormat = AudioFormat_Serialize | AudioFormat_Deserialize;
 
 export type AudioFormat_Deserialize = {
-    name?: string;
-    id?: string;
+	name?: string,
+	id?: string,
 };
 
 export type AudioFormat_Serialize = {
-    name: string;
-    id: string;
+	name: string,
+	id: string,
 };
 
-export type AudioMetricsState =
-    AudioMetricsState_Serialize | AudioMetricsState_Deserialize;
+export type AudioMetricsState = AudioMetricsState_Serialize | AudioMetricsState_Deserialize;
 
 export type AudioMetricsState_Deserialize = {
-    segment_sample_len?: number;
-    input_rms?: number | null;
-    last_inference_ms?: number | null;
-    inference_sample_count?: number;
-    inference_std_dev_ms?: number | null;
-    inference_p90_ms?: number | null;
-    inference_p95_ms?: number | null;
-    inference_p99_ms?: number | null;
-    gate_total_evaluations?: number;
-    gate_total_emits?: number;
-    gate_emit_rate?: number | null;
+	segment_sample_len?: number,
+	input_rms?: number | null,
+	last_inference_ms?: number | null,
+	inference_sample_count?: number,
+	inference_std_dev_ms?: number | null,
+	inference_p90_ms?: number | null,
+	inference_p95_ms?: number | null,
+	inference_p99_ms?: number | null,
+	gate_total_evaluations?: number,
+	gate_total_emits?: number,
+	gate_emit_rate?: number | null,
 };
 
 export type AudioMetricsState_Serialize = {
-    segment_sample_len: number;
-    input_rms: number | null;
-    last_inference_ms: number | null;
-    inference_sample_count: number;
-    inference_std_dev_ms: number | null;
-    inference_p90_ms: number | null;
-    inference_p95_ms: number | null;
-    inference_p99_ms: number | null;
-    gate_total_evaluations: number;
-    gate_total_emits: number;
-    gate_emit_rate: number | null;
+	segment_sample_len: number,
+	input_rms: number | null,
+	last_inference_ms: number | null,
+	inference_sample_count: number,
+	inference_std_dev_ms: number | null,
+	inference_p90_ms: number | null,
+	inference_p95_ms: number | null,
+	inference_p99_ms: number | null,
+	gate_total_evaluations: number,
+	gate_total_emits: number,
+	gate_emit_rate: number | null,
 };
 
 export type AudioSourceKind = "input" | "output";
@@ -241,186 +163,162 @@ export type DeliveryMode = "delta" | "snapshot";
 export type EndpointRules = EndpointRules_Serialize | EndpointRules_Deserialize;
 
 export type EndpointRules_Deserialize = {
-    enabled?: boolean;
-    rule1_min_trailing_silence?: number | null;
-    rule2_min_trailing_silence?: number | null;
-    rule3_min_utterance_length?: number | null;
+	enabled?: boolean,
+	rule1_min_trailing_silence?: number | null,
+	rule2_min_trailing_silence?: number | null,
+	rule3_min_utterance_length?: number | null,
 };
 
 export type EndpointRules_Serialize = {
-    enabled: boolean;
-    rule1_min_trailing_silence: number | null;
-    rule2_min_trailing_silence: number | null;
-    rule3_min_utterance_length: number | null;
+	enabled: boolean,
+	rule1_min_trailing_silence: number | null,
+	rule2_min_trailing_silence: number | null,
+	rule3_min_utterance_length: number | null,
 };
 
-export type GateEvaluationTelemetryEntry =
-    | GateEvaluationTelemetryEntry_Serialize
-    | GateEvaluationTelemetryEntry_Deserialize;
+export type GateEvaluationTelemetryEntry = GateEvaluationTelemetryEntry_Serialize | GateEvaluationTelemetryEntry_Deserialize;
 
 export type GateEvaluationTelemetryEntry_Deserialize = {
-    sequence: number;
-    segment_id: string;
-    candidate_words: number;
-    last_emitted_words: number;
-    decision: SegmentEmissionDecisionKind;
-    suppression_reason?: SegmentSuppressionReason | null;
-    is_drastic?: boolean | null;
-    distance?: number | null;
-    normalize_ms: number | null;
-    validation_ms: number | null;
-    drastic_check_ms: number | null;
-    distance_ms: number | null;
-    evaluate_ms: number | null;
+	sequence: number,
+	segment_id: string,
+	candidate_words: number,
+	last_emitted_words: number,
+	decision: SegmentEmissionDecisionKind,
+	suppression_reason?: SegmentSuppressionReason | null,
+	is_drastic?: boolean | null,
+	distance?: number | null,
+	normalize_ms: number | null,
+	validation_ms: number | null,
+	drastic_check_ms: number | null,
+	distance_ms: number | null,
+	evaluate_ms: number | null,
 };
 
 export type GateEvaluationTelemetryEntry_Serialize = {
-    sequence: number;
-    segment_id: string;
-    candidate_words: number;
-    last_emitted_words: number;
-    decision: SegmentEmissionDecisionKind;
-    suppression_reason: SegmentSuppressionReason | null;
-    is_drastic: boolean | null;
-    distance: number | null;
-    normalize_ms: number | null;
-    validation_ms: number | null;
-    drastic_check_ms: number | null;
-    distance_ms: number | null;
-    evaluate_ms: number | null;
+	sequence: number,
+	segment_id: string,
+	candidate_words: number,
+	last_emitted_words: number,
+	decision: SegmentEmissionDecisionKind,
+	suppression_reason: SegmentSuppressionReason | null,
+	is_drastic: boolean | null,
+	distance: number | null,
+	normalize_ms: number | null,
+	validation_ms: number | null,
+	drastic_check_ms: number | null,
+	distance_ms: number | null,
+	evaluate_ms: number | null,
 };
 
-export type GateTelemetryState =
-    GateTelemetryState_Serialize | GateTelemetryState_Deserialize;
+export type GateTelemetryState = GateTelemetryState_Serialize | GateTelemetryState_Deserialize;
 
 export type GateTelemetryState_Deserialize = {
-    entries?: GateEvaluationTelemetryEntry_Deserialize[];
+	entries?: GateEvaluationTelemetryEntry_Deserialize[],
 };
 
 export type GateTelemetryState_Serialize = {
-    entries: GateEvaluationTelemetryEntry_Serialize[];
+	entries: GateEvaluationTelemetryEntry_Serialize[],
 };
 
-export type HomeRightRailSettings =
-    HomeRightRailSettings_Serialize | HomeRightRailSettings_Deserialize;
+export type HomeRightRailSettings = HomeRightRailSettings_Serialize | HomeRightRailSettings_Deserialize;
 
 export type HomeRightRailSettings_Deserialize = {
-    open?: boolean;
-    session?: boolean;
-    audio_metrics?: boolean;
-    gate?: boolean;
+	open?: boolean,
+	session?: boolean,
+	audio_metrics?: boolean,
+	gate?: boolean,
 };
 
 export type HomeRightRailSettings_Serialize = {
-    open: boolean;
-    session: boolean;
-    audio_metrics: boolean;
-    gate: boolean;
+	open: boolean,
+	session: boolean,
+	audio_metrics: boolean,
+	gate: boolean,
 };
 
 export type InternalState = InternalState_Serialize | InternalState_Deserialize;
 
 export type InternalState_Deserialize = {
-    transcribe_running?: boolean;
-    transcribe_starting?: boolean;
-    active_transcription_run_id?: string | null;
-    audio_step_size?: number;
-    version?: string;
-    name?: string;
-    asr_runtime?: AsrRuntimeState_Deserialize;
+	transcribe_running?: boolean,
+	transcribe_starting?: boolean,
+	active_transcription_run_id?: string | null,
+	audio_step_size?: number,
+	version?: string,
+	name?: string,
+	asr_runtime?: AsrRuntimeState_Deserialize,
 };
 
 export type InternalState_Serialize = {
-    transcribe_running: boolean;
-    transcribe_starting: boolean;
-    active_transcription_run_id: string | null;
-    audio_step_size: number;
-    version: string;
-    name: string;
-    asr_runtime: AsrRuntimeState_Serialize;
+	transcribe_running: boolean,
+	transcribe_starting: boolean,
+	active_transcription_run_id: string | null,
+	audio_step_size: number,
+	version: string,
+	name: string,
+	asr_runtime: AsrRuntimeState_Serialize,
 };
 
 /**  RFC 6902 JSON Patch operation using RFC 6901 JSON Pointer paths. */
-export type JsonPatchOp =
-    | { op: "add"; path: string; value: JsonValue }
-    | { op: "remove"; path: string }
-    | { op: "replace"; path: string; value: JsonValue };
+export type JsonPatchOp = { op: "add"; path: string; value: JsonValue } | { op: "remove"; path: string } | { op: "replace"; path: string; value: JsonValue };
 
 /**
  *  Specta-exportable JSON value type for `Typescript::default()`.
- *
+ * 
  *  Uses `f64` for numbers so `specta-typescript` does not reject `serde_json::Number`'s `i64`/`u64`
  *  variants with `BigIntForbidden`.
  */
-export type JsonValue =
-    | null
-    | boolean
-    | number
-    | null
-    | string
-    | JsonValue[]
-    | { [key in string]: JsonValue };
+export type JsonValue = null | boolean | number | null | string | JsonValue[] | { [key in string]: JsonValue };
 
 export type ModelLanguage = "en" | "ru";
 
-export type ModelSelection =
-    | { kind: "managed"; language: ModelLanguage }
-    | { kind: "custom"; path: string };
+export type ModelSelection = { kind: "managed"; language: ModelLanguage } | { kind: "custom"; path: string };
 
-export type ModelSource =
-    { kind: "managed"; language: ModelLanguage } | { kind: "custom" };
+export type ModelSource = { kind: "managed"; language: ModelLanguage } | { kind: "custom" };
 
-export type OverlayAnchor =
-    | "top_left"
-    | "top_center"
-    | "top_right"
-    | "middle_left"
-    | "middle_center"
-    | "middle_right"
-    | "bottom_left"
-    | "bottom_center"
-    | "bottom_right";
+export type OverlayAnchor = "top_left" | "top_center" | "top_right" | "middle_left" | "middle_center" | "middle_right" | "bottom_left" | "bottom_center" | "bottom_right";
 
 export type OverlayCanvas = OverlayCanvas_Serialize | OverlayCanvas_Deserialize;
 
 export type OverlayCanvas_Deserialize = {
-    width?: number;
-    height?: number;
+	width?: number,
+	height?: number,
 };
 
 export type OverlayCanvas_Serialize = {
-    width: number;
-    height: number;
+	width: number,
+	height: number,
 };
 
 export type OverlayConfig = OverlayConfig_Serialize | OverlayConfig_Deserialize;
 
 export type OverlayConfig_Deserialize = {
-    canvas: OverlayCanvas_Deserialize;
-    layout: OverlayLayout_Deserialize;
-    style: OverlayStyle_Deserialize;
+	canvas: OverlayCanvas_Deserialize,
+	layout: OverlayLayout_Deserialize,
+	style: OverlayStyle_Deserialize,
+	clear_after_s: number,
 };
 
 export type OverlayConfig_Serialize = {
-    canvas: OverlayCanvas_Serialize;
-    layout: OverlayLayout_Serialize;
-    style: OverlayStyle_Serialize;
+	canvas: OverlayCanvas_Serialize,
+	layout: OverlayLayout_Serialize,
+	style: OverlayStyle_Serialize,
+	clear_after_s: number,
 };
 
 export type OverlayLayout = OverlayLayout_Serialize | OverlayLayout_Deserialize;
 
 export type OverlayLayout_Deserialize = {
-    anchor?: OverlayAnchor;
-    x?: number;
-    y?: number;
-    max_width?: number;
+	anchor?: OverlayAnchor,
+	x?: number,
+	y?: number,
+	max_width?: number,
 };
 
 export type OverlayLayout_Serialize = {
-    anchor: OverlayAnchor;
-    x: number;
-    y: number;
-    max_width: number;
+	anchor: OverlayAnchor,
+	x: number,
+	y: number,
+	max_width: number,
 };
 
 export type OverlayPadding = "none" | "normal" | "large";
@@ -428,146 +326,142 @@ export type OverlayPadding = "none" | "normal" | "large";
 export type OverlayStyle = OverlayStyle_Serialize | OverlayStyle_Deserialize;
 
 export type OverlayStyle_Deserialize = {
-    align?: string;
-    font_size?: number;
-    text_color?: string;
-    stroke_color?: string;
-    stroke_width?: number;
-    background_color?: string;
-    background_opacity?: number;
-    border_radius?: number;
-    padding?: OverlayPadding;
+	align?: string,
+	font_size?: number,
+	text_color?: string,
+	stroke_color?: string,
+	stroke_width?: number,
+	background_color?: string,
+	background_opacity?: number,
+	border_radius?: number,
+	padding?: OverlayPadding,
 };
 
 export type OverlayStyle_Serialize = {
-    align: string;
-    font_size: number;
-    text_color: string;
-    stroke_color: string;
-    stroke_width: number;
-    background_color: string;
-    background_opacity: number;
-    border_radius: number;
-    padding: OverlayPadding;
+	align: string,
+	font_size: number,
+	text_color: string,
+	stroke_color: string,
+	stroke_width: number,
+	background_color: string,
+	background_opacity: number,
+	border_radius: number,
+	padding: OverlayPadding,
 };
 
-export type OverlayTestState =
-    OverlayTestState_Serialize | OverlayTestState_Deserialize;
+export type OverlayTestState = OverlayTestState_Serialize | OverlayTestState_Deserialize;
 
 export type OverlayTestState_Deserialize = {
-    id?: string;
-    config?: OverlayConfig_Deserialize | null;
-    text?: string;
-    started_at_ms?: number;
-    expires_at_ms?: number;
-    revision?: number;
+	id?: string,
+	config?: OverlayConfig_Deserialize | null,
+	text?: string,
+	started_at_ms?: number,
+	expires_at_ms?: number,
+	revision?: number,
 };
 
 export type OverlayTestState_Serialize = {
-    id: string;
-    config: OverlayConfig_Serialize | null;
-    text: string;
-    started_at_ms: number;
-    expires_at_ms: number;
-    revision: number;
+	id: string,
+	config: OverlayConfig_Serialize | null,
+	text: string,
+	started_at_ms: number,
+	expires_at_ms: number,
+	revision: number,
 };
 
 export type SegmentEmissionDecisionKind = "Emit" | "Suppress";
 
-export type SegmentSuppressionReason =
-    "Empty" | "DuplicateNormalizedText" | "PendingDrasticChange";
+export type SegmentSuppressionReason = "Empty" | "DuplicateNormalizedText" | "PendingDrasticChange";
 
-export type SessionError = {
-    run_id: string;
-    phase: StartupPhase;
-    kind: SessionErrorKind;
-    details: string;
+export type SegmentationConfig = SegmentationConfig_Serialize | SegmentationConfig_Deserialize;
+
+export type SegmentationConfig_Deserialize = {
+	break_on_sentences?: boolean,
+	pause_ms?: number,
+	max_segment_s?: number,
+	max_segment_words?: number,
 };
 
-export type SessionErrorKind =
-    "timeout" | "cancelled" | "busy" | "unavailable" | "failed";
+export type SegmentationConfig_Serialize = {
+	break_on_sentences: boolean,
+	pause_ms: number,
+	max_segment_s: number,
+	max_segment_words: number,
+};
+
+export type SessionError = {
+	run_id: string,
+	phase: StartupPhase,
+	kind: SessionErrorKind,
+	details: string,
+};
+
+export type SessionErrorKind = "timeout" | "cancelled" | "busy" | "unavailable" | "failed";
 
 export type SessionRequest = {
-    client_id: string;
-    sequence: number;
+	client_id: string,
+	sequence: number,
 };
 
 export type SessionReset = {
-    revision: number;
+	revision: number,
 };
 
 export type SettingsApplyPhase = "downloading" | "loading" | "applying";
 
 export type SettingsError = {
-    kind: SettingsErrorKind;
-    details: string;
+	kind: SettingsErrorKind,
+	details: string,
 };
 
-export type SettingsErrorKind =
-    | "busy"
-    | "model_busy"
-    | "running"
-    | "invalid_device"
-    | "invalid_value"
-    | "download"
-    | "model_load"
-    | "save"
-    | "internal";
+export type SettingsErrorKind = "busy" | "model_busy" | "running" | "invalid_device" | "invalid_value" | "download" | "model_load" | "save" | "internal";
 
-export type SettingsRequest =
-    SettingsRequest_Serialize | SettingsRequest_Deserialize;
+export type SettingsRequest = SettingsRequest_Serialize | SettingsRequest_Deserialize;
 
 export type SettingsRequest_Deserialize = {
-    values: SettingsValues_Deserialize;
-    model?: ModelSelection | null;
+	values: SettingsValues_Deserialize,
+	model?: ModelSelection | null,
 };
 
 export type SettingsRequest_Serialize = {
-    values: SettingsValues_Serialize;
-    model: ModelSelection | null;
+	values: SettingsValues_Serialize,
+	model: ModelSelection | null,
 };
 
-export type SettingsSnapshot =
-    SettingsSnapshot_Serialize | SettingsSnapshot_Deserialize;
+export type SettingsSnapshot = SettingsSnapshot_Serialize | SettingsSnapshot_Deserialize;
 
 export type SettingsSnapshot_Deserialize = {
-    values: SettingsValues_Deserialize;
-    model_source: ModelSource;
-    model_path: string;
+	values: SettingsValues_Deserialize,
+	model_source: ModelSource,
+	model_path: string,
 };
 
 export type SettingsSnapshot_Serialize = {
-    values: SettingsValues_Serialize;
-    model_source: ModelSource;
-    model_path: string;
+	values: SettingsValues_Serialize,
+	model_source: ModelSource,
+	model_path: string,
 };
 
-export type SettingsValues =
-    SettingsValues_Serialize | SettingsValues_Deserialize;
+export type SettingsValues = SettingsValues_Serialize | SettingsValues_Deserialize;
 
 export type SettingsValues_Deserialize = {
-    current_device: AudioDevice_Deserialize;
-    audio_segment_size: number;
-    transcription_settings: StreamingConfig_Deserialize;
+	current_device: AudioDevice_Deserialize,
+	segmentation: SegmentationConfig_Deserialize,
+	transcription_settings: StreamingConfig_Deserialize,
 };
 
 export type SettingsValues_Serialize = {
-    current_device: AudioDevice_Serialize;
-    audio_segment_size: number;
-    transcription_settings: StreamingConfig_Serialize;
+	current_device: AudioDevice_Serialize,
+	segmentation: SegmentationConfig_Serialize,
+	transcription_settings: StreamingConfig_Serialize,
 };
 
-export type StartupPhase =
-    | "preparing"
-    | "waiting_for_previous_run"
-    | "waiting_for_model"
-    | "opening_device"
-    | "starting_stream";
+export type StartupPhase = "preparing" | "waiting_for_previous_run" | "waiting_for_model" | "opening_device" | "starting_stream";
 
 /**  Revisioned full state snapshot returned by `snapshot_state` and stale `update_state` outcomes. */
 export type StateSnapshot = {
-    revision: number | null;
-    value: JsonValue;
+	revision: number | null,
+	value: JsonValue,
 };
 
 /**  Payload sent by the frontend `update_state` command. */
@@ -575,149 +469,116 @@ export type StateUpdate = StateUpdate_Serialize | StateUpdate_Deserialize;
 
 /**  Payload sent by the frontend `update_state` command. */
 export type StateUpdate_Deserialize = {
-    name: string;
-    baseRevision: number | null;
-    payload: UpdatePayload;
-    subscriberId?: string | null;
+	name: string,
+	baseRevision: number | null,
+	payload: UpdatePayload,
+	subscriberId?: string | null,
 };
 
 /**  Payload sent by the frontend `update_state` command. */
 export type StateUpdate_Serialize = {
-    name: string;
-    baseRevision: number | null;
-    payload: UpdatePayload;
-    subscriberId?: string;
+	name: string,
+	baseRevision: number | null,
+	payload: UpdatePayload,
+	subscriberId?: string,
 };
 
-export type StreamingConfig =
-    StreamingConfig_Serialize | StreamingConfig_Deserialize;
+export type StreamingConfig = StreamingConfig_Serialize | StreamingConfig_Deserialize;
 
 export type StreamingConfig_Deserialize = {
-    chunk_ms?: number;
-    num_threads?: number;
-    provider?: string;
-    prime_silence_ms?: number;
-    endpoint?: EndpointRules_Deserialize;
+	chunk_ms?: number,
+	num_threads?: number,
+	provider?: string,
+	prime_silence_ms?: number,
+	endpoint?: EndpointRules_Deserialize,
 };
 
 export type StreamingConfig_Serialize = {
-    chunk_ms: number;
-    num_threads: number;
-    provider: string;
-    prime_silence_ms: number;
-    endpoint: EndpointRules_Serialize;
+	chunk_ms: number,
+	num_threads: number,
+	provider: string,
+	prime_silence_ms: number,
+	endpoint: EndpointRules_Serialize,
 };
 
 /**  Structured error returned by sync commands and fallible `StateSyncer` methods. */
-export type SyncError =
-    | { code: "unknownKey"; message: string }
-    | { code: "typeMismatch"; message: string }
-    | { code: "invalidPatch"; message: string }
-    | { code: "invalidValue"; message: string }
-    | { code: "serializeFailed"; message: string }
-    | { code: "channelSendFailed"; message: string }
-    | { code: "persistenceFailed"; message: string };
+export type SyncError = { code: "unknownKey"; message: string } | { code: "typeMismatch"; message: string } | { code: "invalidPatch"; message: string } | { code: "invalidValue"; message: string } | { code: "serializeFailed"; message: string } | { code: "channelSendFailed"; message: string } | { code: "persistenceFailed"; message: string };
 
 /**  Message streamed from Rust to a subscribed frontend `SyncedState` over a Tauri `Channel`. */
-export type SyncMessage =
-    | { kind: "snapshot"; revision: number | null; value: JsonValue }
-    | {
-          kind: "delta";
-          baseRevision: number | null;
-          revision: number | null;
-          patch: JsonPatchOp[];
-      };
+export type SyncMessage = { kind: "snapshot"; revision: number | null; value: JsonValue } | { kind: "delta"; baseRevision: number | null; revision: number | null; patch: JsonPatchOp[] };
 
-export type TranscriptItem =
-    TranscriptItem_Serialize | TranscriptItem_Deserialize;
+export type TranscriptItem = TranscriptItem_Serialize | TranscriptItem_Deserialize;
 
 export type TranscriptItem_Deserialize = {
-    index?: number;
-    start_time?: number;
-    end_time?: number;
-    text?: string;
-    detected_language?: string | null;
+	index?: number,
+	start_time?: number,
+	end_time?: number,
+	text?: string,
+	detected_language?: string | null,
 };
 
 export type TranscriptItem_Serialize = {
-    index: number;
-    start_time: number;
-    end_time: number;
-    text: string;
-    detected_language: string | null;
+	index: number,
+	start_time: number,
+	end_time: number,
+	text: string,
+	detected_language: string | null,
 };
 
-export type TranscriptSegment =
-    TranscriptSegment_Serialize | TranscriptSegment_Deserialize;
+export type TranscriptSegment = TranscriptSegment_Serialize | TranscriptSegment_Deserialize;
 
 export type TranscriptSegment_Deserialize = {
-    id?: string;
-    index?: number;
-    items?: TranscriptItem_Deserialize[];
+	id?: string,
+	index?: number,
+	items?: TranscriptItem_Deserialize[],
 };
 
 export type TranscriptSegment_Serialize = {
-    id: string;
-    index: number;
-    items: TranscriptItem_Serialize[];
+	id: string,
+	index: number,
+	items: TranscriptItem_Serialize[],
 };
 
 /**  Structured outcome returned by `update_state` and `StateSyncer::update_from_frontend`. */
 export type UpdateOutcome = UpdateOutcome_Serialize | UpdateOutcome_Deserialize;
 
 /**  Structured outcome returned by `update_state` and `StateSyncer::update_from_frontend`. */
-export type UpdateOutcome_Deserialize =
-    | {
-          status: "synced";
-          revision: number | null;
-          canonical?: JsonValue | null;
-      }
-    | { status: "unchanged"; revision: number | null }
-    | { status: "stale"; snapshot: StateSnapshot };
+export type UpdateOutcome_Deserialize = { status: "synced"; revision: number | null; canonical?: JsonValue | null } | { status: "unchanged"; revision: number | null } | { status: "stale"; snapshot: StateSnapshot };
 
 /**  Structured outcome returned by `update_state` and `StateSyncer::update_from_frontend`. */
-export type UpdateOutcome_Serialize =
-    | { status: "synced"; revision: number | null; canonical?: JsonValue }
-    | { status: "unchanged"; revision: number | null }
-    | { status: "stale"; snapshot: StateSnapshot };
+export type UpdateOutcome_Serialize = { status: "synced"; revision: number | null; canonical?: JsonValue } | { status: "unchanged"; revision: number | null } | { status: "stale"; snapshot: StateSnapshot };
 
 /**  Update payload submitted by the frontend `update_state` command. */
-export type UpdatePayload =
-    | { kind: "full"; value: JsonValue }
-    | { kind: "delta"; patch: JsonPatchOp[] };
+export type UpdatePayload = { kind: "full"; value: JsonValue } | { kind: "delta"; patch: JsonPatchOp[] };
 
-export type WebsocketRequest =
-    WebsocketRequest_Serialize | WebsocketRequest_Deserialize;
+export type WebsocketRequest = WebsocketRequest_Serialize | WebsocketRequest_Deserialize;
 
 export type WebsocketRequest_Deserialize = {
-    kind?: string;
-    data?: string;
+	kind?: string,
+	data?: string,
 };
 
 export type WebsocketRequest_Serialize = {
-    kind: string;
-    data: string;
+	kind: string,
+	data: string,
 };
 
-export type WebsocketResponse =
-    WebsocketResponse_Serialize | WebsocketResponse_Deserialize;
+export type WebsocketResponse = WebsocketResponse_Serialize | WebsocketResponse_Deserialize;
 
 export type WebsocketResponse_Deserialize = {
-    kind?: string;
-    data?: string;
-    is_error?: boolean;
+	kind?: string,
+	data?: string,
+	is_error?: boolean,
 };
 
 export type WebsocketResponse_Serialize = {
-    kind: string;
-    data: string;
-    is_error: boolean;
+	kind: string,
+	data: string,
+	is_error: boolean,
 };
 
 /* Tauri Specta runtime */
-async function typedError<T, E>(
-    result: Promise<T>,
-): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {
+async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {
     try {
         return { status: "ok", data: await result };
     } catch (e) {

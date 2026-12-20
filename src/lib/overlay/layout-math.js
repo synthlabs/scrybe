@@ -45,6 +45,7 @@ export const DEFAULT_OVERLAY_CONFIG = {
         border_radius: 12,
         padding: "normal",
     },
+    clear_after_s: 6,
 };
 
 /** @param {unknown} value */

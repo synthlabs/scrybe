@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
 use tracing::debug;
 
 use crate::{
@@ -13,21 +14,473 @@ const DRASTIC_EDIT_RATIO: f32 = 0.50;
 const DRASTIC_MIN_EDIT_WORDS: usize = 3;
 const GATE_TELEMETRY_MAX_ENTRIES: usize = 50;
 
+pub const DEFAULT_PAUSE_MS: u32 = 1_000;
+pub const MIN_PAUSE_MS: u32 = 400;
+pub const MAX_PAUSE_MS: u32 = 3_000;
+pub const DEFAULT_MAX_SEGMENT_S: u32 = 45;
+pub const MIN_MAX_SEGMENT_S: u32 = 10;
+pub const MAX_MAX_SEGMENT_S: u32 = 90;
+pub const MIN_MAX_SEGMENT_WORDS: u32 = 10;
+pub const MAX_MAX_SEGMENT_WORDS: u32 = 80;
+pub const MIN_SENTENCE_WORDS: usize = 3;
+const IDLE_STREAM_RESET_S: u64 = 10;
+const HARD_STREAM_RESET_MIN_S: u64 = 90;
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, specta::Type)]
+#[serde(default)]
+pub struct SegmentationConfig {
+    pub break_on_sentences: bool,
+    pub pause_ms: u32,
+    pub max_segment_s: u32,
+    pub max_segment_words: u32,
+}
+
+impl Default for SegmentationConfig {
+    fn default() -> Self {
+        Self {
+            break_on_sentences: true,
+            pause_ms: DEFAULT_PAUSE_MS,
+            max_segment_s: DEFAULT_MAX_SEGMENT_S,
+            max_segment_words: 0,
+        }
+    }
+}
+
+impl SegmentationConfig {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if !(MIN_PAUSE_MS..=MAX_PAUSE_MS).contains(&self.pause_ms) {
+            return Err("Pause break delay must be between 0.4 and 3.0 seconds.");
+        }
+        if !(MIN_MAX_SEGMENT_S..=MAX_MAX_SEGMENT_S).contains(&self.max_segment_s) {
+            return Err("Max segment duration must be between 10 and 90 seconds.");
+        }
+        if self.max_segment_words != 0
+            && !(MIN_MAX_SEGMENT_WORDS..=MAX_MAX_SEGMENT_WORDS).contains(&self.max_segment_words)
+        {
+            return Err("Max segment words must be off (0) or between 10 and 80.");
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RolloverReason {
+    Sentence,
+    Pause,
+    SoftCap,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SegmenterUpdate {
+    pub text: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub rollover_after: Option<RolloverReason>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct SegmenterStepOutput {
+    pub updates: Vec<SegmenterUpdate>,
+    pub rollover_without_emit: Option<RolloverReason>,
+    pub reset_stream: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct StreamSegmenter {
+    config: SegmentationConfig,
+    sample_rate: u64,
+    committed_words: usize,
+    last_active_text: String,
+    silence_samples: u64,
+    segment_samples: u64,
+    stream_samples: u64,
+    total_samples: u64,
+    segment_start_ms: i64,
+}
+
+impl StreamSegmenter {
+    pub fn new(config: SegmentationConfig, sample_rate: u32) -> Self {
+        Self {
+            config,
+            sample_rate: u64::from(sample_rate.max(1)),
+            committed_words: 0,
+            last_active_text: String::new(),
+            silence_samples: 0,
+            segment_samples: 0,
+            stream_samples: 0,
+            total_samples: 0,
+            segment_start_ms: 0,
+        }
+    }
+
+    pub fn config(&self) -> &SegmentationConfig {
+        &self.config
+    }
+
+    pub fn set_config(&mut self, config: SegmentationConfig) {
+        self.config = config;
+    }
+
+    pub fn active_text(&self) -> &str {
+        &self.last_active_text
+    }
+
+    pub fn segment_start_ms(&self) -> i64 {
+        self.segment_start_ms
+    }
+
+    pub fn elapsed_audio_ms(&self) -> i64 {
+        samples_to_ms(self.total_samples, self.sample_rate)
+    }
+
+    pub fn push_step(&mut self, cumulative_text: &str, samples_len: usize) -> SegmenterStepOutput {
+        let samples = samples_len as u64;
+        self.total_samples = self.total_samples.saturating_add(samples);
+        self.stream_samples = self.stream_samples.saturating_add(samples);
+        if !self.last_active_text.is_empty() {
+            self.segment_samples = self.segment_samples.saturating_add(samples);
+        }
+
+        let elapsed_ms = self.elapsed_audio_ms();
+        let all_words = split_words_with_spans(cumulative_text);
+        let mut start_idx = self.committed_words;
+        let mut output = SegmenterStepOutput::default();
+
+        if start_idx >= all_words.len() {
+            if !self.last_active_text.is_empty() {
+                self.silence_samples = self.silence_samples.saturating_add(samples);
+                if self.silence_samples >= self.pause_samples() {
+                    self.complete_pause_rollover(elapsed_ms, &mut output);
+                }
+            } else if self.stream_samples >= IDLE_STREAM_RESET_S * self.sample_rate {
+                output.reset_stream = true;
+                self.stream_samples = 0;
+                self.committed_words = 0;
+            }
+            return output;
+        }
+
+        if self.last_active_text.is_empty() {
+            self.segment_start_ms = elapsed_ms;
+            self.segment_samples = samples;
+        }
+
+        if self.config.break_on_sentences {
+            while let Some(split_count) =
+                find_sentence_split(&all_words[start_idx..], MIN_SENTENCE_WORDS)
+            {
+                let finalized = slice_words(cumulative_text, &all_words, start_idx, split_count);
+                output.updates.push(SegmenterUpdate {
+                    text: finalized.to_owned(),
+                    start_ms: self.segment_start_ms,
+                    end_ms: elapsed_ms,
+                    rollover_after: Some(RolloverReason::Sentence),
+                });
+                start_idx += split_count;
+                self.committed_words = start_idx;
+                self.last_active_text.clear();
+                self.silence_samples = 0;
+                self.segment_samples = 0;
+                self.segment_start_ms = elapsed_ms;
+            }
+        }
+
+        let remaining_words = &all_words[start_idx..];
+        let hit_time_cap = self.segment_samples >= self.max_segment_samples();
+        let hit_word_cap = self.config.max_segment_words > 0
+            && remaining_words.len() > self.config.max_segment_words as usize;
+
+        if (hit_time_cap || hit_word_cap) && remaining_words.len() >= 2 {
+            let hit_hard_stream_cap = self.stream_samples >= self.hard_stream_reset_samples();
+            if hit_hard_stream_cap {
+                let finalized = slice_words(
+                    cumulative_text,
+                    &all_words,
+                    start_idx,
+                    remaining_words.len(),
+                );
+                output.updates.push(SegmenterUpdate {
+                    text: finalized.to_owned(),
+                    start_ms: self.segment_start_ms,
+                    end_ms: elapsed_ms,
+                    rollover_after: Some(RolloverReason::SoftCap),
+                });
+                self.reset_stream_state(elapsed_ms);
+                output.reset_stream = true;
+                return output;
+            }
+
+            let split_count = find_soft_cap_split(remaining_words);
+            let finalized = slice_words(cumulative_text, &all_words, start_idx, split_count);
+            output.updates.push(SegmenterUpdate {
+                text: finalized.to_owned(),
+                start_ms: self.segment_start_ms,
+                end_ms: elapsed_ms,
+                rollover_after: Some(RolloverReason::SoftCap),
+            });
+            start_idx += split_count;
+            self.committed_words = start_idx;
+            self.last_active_text.clear();
+            self.silence_samples = 0;
+            self.segment_samples = 0;
+            self.segment_start_ms = elapsed_ms;
+        }
+
+        let active_words = &all_words[start_idx..];
+        let active_text = slice_words(cumulative_text, &all_words, start_idx, active_words.len());
+        if active_text != self.last_active_text {
+            self.last_active_text = active_text.to_owned();
+            self.silence_samples = 0;
+            output.updates.push(SegmenterUpdate {
+                text: self.last_active_text.clone(),
+                start_ms: self.segment_start_ms,
+                end_ms: elapsed_ms,
+                rollover_after: None,
+            });
+        } else if !self.last_active_text.is_empty() {
+            self.silence_samples = self.silence_samples.saturating_add(samples);
+            if self.silence_samples >= self.pause_samples() {
+                self.complete_pause_rollover(elapsed_ms, &mut output);
+            }
+        }
+
+        output
+    }
+
+    fn complete_pause_rollover(&mut self, elapsed_ms: i64, output: &mut SegmenterStepOutput) {
+        output.rollover_without_emit = Some(RolloverReason::Pause);
+        output.reset_stream = true;
+        self.reset_stream_state(elapsed_ms);
+    }
+
+    fn reset_stream_state(&mut self, elapsed_ms: i64) {
+        self.committed_words = 0;
+        self.last_active_text.clear();
+        self.silence_samples = 0;
+        self.segment_samples = 0;
+        self.stream_samples = 0;
+        self.segment_start_ms = elapsed_ms;
+    }
+
+    fn pause_samples(&self) -> u64 {
+        (u64::from(self.config.pause_ms) * self.sample_rate) / 1_000
+    }
+
+    fn max_segment_samples(&self) -> u64 {
+        u64::from(self.config.max_segment_s) * self.sample_rate
+    }
+
+    fn hard_stream_reset_samples(&self) -> u64 {
+        (u64::from(self.config.max_segment_s) * 2).max(HARD_STREAM_RESET_MIN_S) * self.sample_rate
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct WordSpan<'a> {
+    text: &'a str,
+    start: usize,
+    end: usize,
+}
+
+fn split_words_with_spans(text: &str) -> Vec<WordSpan<'_>> {
+    let mut spans = Vec::new();
+    let mut start: Option<usize> = None;
+
+    for (idx, ch) in text.char_indices() {
+        if ch.is_whitespace() {
+            if let Some(word_start) = start.take() {
+                spans.push(WordSpan {
+                    text: &text[word_start..idx],
+                    start: word_start,
+                    end: idx,
+                });
+            }
+        } else if start.is_none() {
+            start = Some(idx);
+        }
+    }
+
+    if let Some(word_start) = start {
+        spans.push(WordSpan {
+            text: &text[word_start..],
+            start: word_start,
+            end: text.len(),
+        });
+    }
+
+    spans
+}
+
+fn slice_words<'a>(
+    full_text: &'a str,
+    words: &[WordSpan<'a>],
+    start_idx: usize,
+    count: usize,
+) -> &'a str {
+    if count == 0 || start_idx >= words.len() {
+        return "";
+    }
+    let end_idx = (start_idx + count).min(words.len()) - 1;
+    &full_text[words[start_idx].start..words[end_idx].end]
+}
+
+fn find_sentence_split(words: &[WordSpan<'_>], min_words: usize) -> Option<usize> {
+    if words.len() <= min_words {
+        return None;
+    }
+    // Require at least one following word so decimals ($9.50) and live punctuation revisions settle.
+    for i in min_words.saturating_sub(1)..words.len() - 1 {
+        if is_sentence_boundary_word(words[i].text) {
+            return Some(i + 1);
+        }
+    }
+    None
+}
+
+fn trim_closing_delimiters(text: &str) -> &str {
+    text.trim_end_matches(|ch: char| {
+        ch.is_whitespace() || matches!(ch, '"' | '\'' | '”' | '’' | ')' | ']' | '»')
+    })
+}
+
+fn trim_opening_delimiters(text: &str) -> &str {
+    text.trim_start_matches(|ch: char| {
+        ch.is_whitespace() || matches!(ch, '"' | '\'' | '“' | '‘' | '(' | '[' | '«')
+    })
+}
+
+fn extract_terminal_punctuation(text: &str) -> Option<char> {
+    let trimmed = trim_closing_delimiters(text);
+    let last = trimmed.chars().next_back()?;
+    matches!(last, '.' | '?' | '!' | '…').then_some(last)
+}
+
+fn is_sentence_boundary_word(word: &str) -> bool {
+    let trimmed = trim_closing_delimiters(word);
+    let Some(last) = trimmed.chars().next_back() else {
+        return false;
+    };
+
+    match last {
+        '?' | '!' | '…' => trimmed.chars().any(char::is_alphanumeric),
+        '.' => {
+            if trimmed.ends_with("..") {
+                return false;
+            }
+            let stem = trim_opening_delimiters(&trimmed[..trimmed.len() - 1]);
+            if stem.is_empty() || stem.contains('.') {
+                return false;
+            }
+            if stem.chars().all(|ch| ch.is_ascii_digit()) {
+                return false;
+            }
+            if stem.chars().count() == 1 {
+                return false;
+            }
+            !is_common_abbreviation(stem)
+        }
+        _ => false,
+    }
+}
+
+fn is_common_abbreviation(stem: &str) -> bool {
+    let lower = stem.to_lowercase();
+    matches!(
+        lower.as_str(),
+        "mr" | "mrs"
+            | "ms"
+            | "dr"
+            | "prof"
+            | "sr"
+            | "jr"
+            | "st"
+            | "vs"
+            | "etc"
+            | "fig"
+            | "no"
+            | "vol"
+            | "inc"
+            | "ltd"
+            | "co"
+            | "corp"
+            | "jan"
+            | "feb"
+            | "mar"
+            | "apr"
+            | "jun"
+            | "jul"
+            | "aug"
+            | "sep"
+            | "sept"
+            | "oct"
+            | "nov"
+            | "dec"
+            | "approx"
+            | "dept"
+            | "est"
+            | "gov"
+            | "gen"
+            | "col"
+            | "capt"
+            | "lt"
+            | "sgt"
+            | "rev"
+            | "hon"
+            | "pres"
+            | "др"
+            | "пр"
+            | "ул"
+            | "кв"
+            | "стр"
+            | "рис"
+            | "руб"
+            | "коп"
+            | "тыс"
+            | "млн"
+            | "млрд"
+            | "см"
+            | "им"
+            | "обл"
+            | "пос"
+            | "дер"
+    )
+}
+
+fn find_soft_cap_split(words: &[WordSpan<'_>]) -> usize {
+    let max_split = words.len().saturating_sub(1);
+    let min_clause_idx = words.len() / 2;
+
+    for i in (min_clause_idx..max_split).rev() {
+        let trimmed = trim_closing_delimiters(words[i].text);
+        if trimmed
+            .chars()
+            .next_back()
+            .is_some_and(|ch| matches!(ch, ',' | ';' | ':' | '—' | '–'))
+        {
+            return i + 1;
+        }
+    }
+
+    max_split.max(1)
+}
+
+fn samples_to_ms(samples: u64, sample_rate: u64) -> i64 {
+    ((samples as u128 * 1_000) / sample_rate.max(1) as u128) as i64
+}
+
 #[derive(Debug, Clone)]
 pub struct SegmentAccumulator {
     current: TranscriptSegment,
-    segment_size: Duration,
 }
 
 impl SegmentAccumulator {
-    pub fn new(initial_id: impl Into<String>, segment_size: Duration) -> Self {
+    pub fn new(initial_id: impl Into<String>) -> Self {
         Self {
             current: TranscriptSegment {
                 id: initial_id.into(),
                 index: 0,
                 items: Vec::new(),
             },
-            segment_size,
         }
     }
 
@@ -35,25 +488,9 @@ impl SegmentAccumulator {
         &self.current
     }
 
-    pub fn set_segment_size(&mut self, segment_size: Duration) {
-        self.segment_size = segment_size;
-    }
-
     pub fn replace_items(&mut self, items: Vec<TranscriptItem>) -> TranscriptSegment {
         self.current.items = items;
         self.current.clone()
-    }
-
-    pub fn rollover_if_elapsed(
-        &mut self,
-        elapsed: Duration,
-        next_id: impl Into<String>,
-    ) -> Option<TranscriptSegment> {
-        if elapsed <= self.segment_size {
-            return None;
-        }
-
-        Some(self.rollover_now(next_id))
     }
 
     pub fn rollover_now(&mut self, next_id: impl Into<String>) -> TranscriptSegment {
@@ -139,6 +576,7 @@ pub struct GateEvaluationTelemetryEntry {
 #[derive(Debug, Clone)]
 struct EmissionSnapshot {
     normalized_text: String,
+    terminal_punctuation: Option<char>,
 }
 
 #[derive(Debug, Clone)]
@@ -169,7 +607,9 @@ impl SegmentEmissionGate {
         self.next_sequence += 1;
 
         let normalize_started = Instant::now();
-        let normalized_text = normalized_segment_text(&candidate);
+        let raw_text = raw_segment_text(&candidate);
+        let normalized_text = normalize_transcript(&raw_text);
+        let candidate_terminal = extract_terminal_punctuation(&raw_text);
         let normalize_duration = normalize_started.elapsed();
 
         let mut telemetry = GateEvaluationTelemetry::new(
@@ -188,13 +628,16 @@ impl SegmentEmissionGate {
             return telemetry.suppress(SegmentSuppressionReason::Empty);
         }
 
-        let Some(last_normalized_text) = self
-            .last_emitted
-            .as_ref()
-            .map(|snapshot| snapshot.normalized_text.clone())
+        let Some((last_normalized_text, last_terminal)) =
+            self.last_emitted.as_ref().map(|snapshot| {
+                (
+                    snapshot.normalized_text.clone(),
+                    snapshot.terminal_punctuation,
+                )
+            })
         else {
             telemetry.validation_duration += validation_started.elapsed();
-            return self.emit(candidate, normalized_text, telemetry);
+            return self.emit(candidate, normalized_text, candidate_terminal, telemetry);
         };
 
         let last_words = words(&last_normalized_text);
@@ -202,6 +645,9 @@ impl SegmentEmissionGate {
 
         if normalized_text == last_normalized_text {
             telemetry.validation_duration += validation_started.elapsed();
+            if candidate_terminal.is_some() && candidate_terminal != last_terminal {
+                return self.emit(candidate, normalized_text, candidate_terminal, telemetry);
+            }
             self.pending = None;
             return telemetry.suppress(SegmentSuppressionReason::DuplicateNormalizedText);
         }
@@ -211,7 +657,7 @@ impl SegmentEmissionGate {
             || is_prefix_growth(&last_words, &candidate_words)
         {
             telemetry.validation_duration += validation_started.elapsed();
-            return self.emit(candidate, normalized_text, telemetry);
+            return self.emit(candidate, normalized_text, candidate_terminal, telemetry);
         }
         telemetry.validation_duration += validation_started.elapsed();
 
@@ -227,7 +673,7 @@ impl SegmentEmissionGate {
                 normalized_text.as_str(),
                 &candidate_words,
             ) {
-                return self.emit(candidate, normalized_text, telemetry);
+                return self.emit(candidate, normalized_text, candidate_terminal, telemetry);
             }
 
             self.pending = Some(PendingCandidate {
@@ -237,12 +683,14 @@ impl SegmentEmissionGate {
             return telemetry.suppress(SegmentSuppressionReason::PendingDrasticChange);
         }
 
-        self.emit(candidate, normalized_text, telemetry)
+        self.emit(candidate, normalized_text, candidate_terminal, telemetry)
     }
 
     pub fn reset_with_emitted(&mut self, segment: &TranscriptSegment) {
+        let raw_text = raw_segment_text(segment);
         self.last_emitted = Some(EmissionSnapshot {
-            normalized_text: normalized_segment_text(segment),
+            normalized_text: normalize_transcript(&raw_text),
+            terminal_punctuation: extract_terminal_punctuation(&raw_text),
         });
         self.pending = None;
     }
@@ -251,9 +699,13 @@ impl SegmentEmissionGate {
         &mut self,
         candidate: TranscriptSegment,
         normalized_text: String,
+        terminal_punctuation: Option<char>,
         telemetry: GateEvaluationTelemetry,
     ) -> SegmentEmissionGateEvaluation {
-        self.last_emitted = Some(EmissionSnapshot { normalized_text });
+        self.last_emitted = Some(EmissionSnapshot {
+            normalized_text,
+            terminal_punctuation,
+        });
         self.pending = None;
         telemetry.emit(candidate)
     }
@@ -388,15 +840,13 @@ fn log_gate_telemetry(entry: &GateEvaluationTelemetryEntry) {
     );
 }
 
-fn normalized_segment_text(segment: &TranscriptSegment) -> String {
-    let text = segment
+fn raw_segment_text(segment: &TranscriptSegment) -> String {
+    segment
         .items
         .iter()
         .map(|item| item.text.as_str())
         .collect::<Vec<_>>()
-        .join("");
-
-    normalize_transcript(&text)
+        .join("")
 }
 
 fn is_prefix_growth(previous_words: &[&str], candidate_words: &[&str]) -> bool {
@@ -528,7 +978,7 @@ mod tests {
 
     #[test]
     fn replaces_items_without_changing_segment_identity() {
-        let mut segments = SegmentAccumulator::new("segment-0", Duration::from_secs(30));
+        let mut segments = SegmentAccumulator::new("segment-0");
 
         let first = segments.replace_items(vec![text(0, "hello")]);
         let second = segments.replace_items(vec![text(0, "hello world")]);
@@ -540,43 +990,13 @@ mod tests {
     }
 
     #[test]
-    fn rolls_over_after_configured_segment_size() {
-        let mut segments = SegmentAccumulator::new("segment-0", Duration::from_secs(15));
-
-        assert!(segments
-            .rollover_if_elapsed(Duration::from_secs(15), "segment-1")
-            .is_none());
-
-        let next = segments
-            .rollover_if_elapsed(Duration::from_millis(15_001), "segment-1")
-            .expect("expected rollover");
-
-        assert_eq!(next.id, "segment-1");
-        assert_eq!(next.index, 1);
-        assert!(next.items.is_empty());
-        assert_eq!(segments.current().id, "segment-1");
-    }
-
-    #[test]
-    fn supports_endpoint_rollover_immediately() {
-        let mut segments = SegmentAccumulator::new("segment-0", Duration::from_secs(30));
+    fn supports_immediate_rollover() {
+        let mut segments = SegmentAccumulator::new("segment-0");
         let next = segments.rollover_now("segment-1");
         assert_eq!(next.id, "segment-1");
         assert_eq!(next.index, 1);
         assert!(next.items.is_empty());
-    }
-
-    #[test]
-    fn supports_runtime_segment_size_updates() {
-        let mut segments = SegmentAccumulator::new("segment-0", Duration::from_secs(30));
-
-        segments.set_segment_size(Duration::from_secs(5));
-
-        let next = segments
-            .rollover_if_elapsed(Duration::from_secs(6), "segment-1")
-            .expect("expected rollover");
-
-        assert_eq!(next.index, 1);
+        assert_eq!(segments.current().id, "segment-1");
     }
 
     #[test]
@@ -594,7 +1014,7 @@ mod tests {
     }
 
     #[test]
-    fn emission_gate_suppresses_normalized_duplicates_and_punctuation_only_changes() {
+    fn emission_gate_suppresses_case_and_comma_duplicates_but_emits_terminal_punctuation() {
         let mut gate = SegmentEmissionGate::new();
 
         assert_emits(
@@ -603,9 +1023,209 @@ mod tests {
         );
 
         assert_suppresses(
-            gate.evaluate(segment("segment-0", "hello, world!")),
+            gate.evaluate(segment("segment-0", "hello, world")),
             SegmentSuppressionReason::DuplicateNormalizedText,
         );
+
+        assert_emits(
+            gate.evaluate(segment("segment-0", "Hello world.")),
+            "Hello world.",
+        );
+
+        assert_suppresses(
+            gate.evaluate(segment("segment-0", "Hello world.")),
+            SegmentSuppressionReason::DuplicateNormalizedText,
+        );
+
+        assert_suppresses(
+            gate.evaluate(segment("segment-0", "Hello world")),
+            SegmentSuppressionReason::DuplicateNormalizedText,
+        );
+
+        assert_emits(
+            gate.evaluate(segment("segment-0", "Hello world?")),
+            "Hello world?",
+        );
+    }
+
+    #[test]
+    fn segmenter_splits_completed_sentences_once_next_word_arrives_without_reset() {
+        let mut seg = StreamSegmenter::new(SegmentationConfig::default(), 16_000);
+        let chunk = 1_600; // 100ms
+
+        let step1 = seg.push_step("Welcome to the stream.", chunk);
+        assert_eq!(step1.updates.len(), 1);
+        assert_eq!(step1.updates[0].text, "Welcome to the stream.");
+        assert_eq!(step1.updates[0].rollover_after, None);
+        assert!(!step1.reset_stream);
+
+        let step2 = seg.push_step("Welcome to the stream. Today", chunk);
+        assert_eq!(step2.updates.len(), 2);
+        assert_eq!(step2.updates[0].text, "Welcome to the stream.");
+        assert_eq!(
+            step2.updates[0].rollover_after,
+            Some(RolloverReason::Sentence)
+        );
+        assert_eq!(step2.updates[1].text, "Today");
+        assert_eq!(step2.updates[1].rollover_after, None);
+        assert!(!step2.reset_stream);
+    }
+
+    #[test]
+    fn segmenter_avoids_splitting_short_interjections_decimals_and_abbreviations() {
+        let mut seg = StreamSegmenter::new(SegmentationConfig::default(), 16_000);
+        let chunk = 1_600;
+
+        let step1 = seg.push_step("Yeah. Let's get started", chunk);
+        assert_eq!(step1.updates.len(), 1);
+        assert_eq!(step1.updates[0].text, "Yeah. Let's get started");
+        assert_eq!(step1.updates[0].rollover_after, None);
+
+        let step2 = seg.push_step(
+            "Yeah. Let's get started with Dr. Smith at $9.50 today",
+            chunk,
+        );
+        assert_eq!(step2.updates.len(), 1);
+        assert_eq!(step2.updates[0].rollover_after, None);
+
+        let step3 = seg.push_step(
+            "Yeah. Let's get started with Dr. Smith at $9.50 today... right now",
+            chunk,
+        );
+        assert_eq!(step3.updates.len(), 1);
+        assert_eq!(step3.updates[0].rollover_after, None);
+
+        let step4 = seg.push_step(
+            "Yeah. Let's get started with Dr. Smith at $9.50 today... right now! Next",
+            chunk,
+        );
+        assert_eq!(step4.updates.len(), 2);
+        assert_eq!(
+            step4.updates[0].text,
+            "Yeah. Let's get started with Dr. Smith at $9.50 today... right now!"
+        );
+        assert_eq!(
+            step4.updates[0].rollover_after,
+            Some(RolloverReason::Sentence)
+        );
+        assert_eq!(step4.updates[1].text, "Next");
+    }
+
+    #[test]
+    fn segmenter_handles_pause_rollover_and_stream_reset_for_unpunctuated_speech() {
+        let mut seg = StreamSegmenter::new(
+            SegmentationConfig {
+                pause_ms: 1_000,
+                ..SegmentationConfig::default()
+            },
+            16_000,
+        );
+
+        let step1 = seg.push_step("привет мир это тест", 3_200);
+        assert_eq!(step1.updates.len(), 1);
+        assert!(!step1.reset_stream);
+
+        // 800ms of unchanged text: not yet a pause
+        let step2 = seg.push_step("привет мир это тест", 12_800);
+        assert!(step2.updates.is_empty());
+        assert_eq!(step2.rollover_without_emit, None);
+        assert!(!step2.reset_stream);
+
+        // +200ms reaches 1000ms pause threshold
+        let step3 = seg.push_step("привет мир это тест", 3_200);
+        assert!(step3.updates.is_empty());
+        assert_eq!(step3.rollover_without_emit, Some(RolloverReason::Pause));
+        assert!(step3.reset_stream);
+
+        // Next utterance after stream reset starts cleanly at current audio timestamp
+        let step4 = seg.push_step("новая фраза", 3_200);
+        assert_eq!(step4.updates.len(), 1);
+        assert_eq!(step4.updates[0].text, "новая фраза");
+        assert_eq!(step4.updates[0].start_ms, 1_400);
+    }
+
+    #[test]
+    fn segmenter_soft_cap_prefers_clause_boundary_without_resetting_until_hard_ceiling() {
+        let mut seg = StreamSegmenter::new(
+            SegmentationConfig {
+                break_on_sentences: false,
+                pause_ms: 1_000,
+                max_segment_s: 10,
+                max_segment_words: 0,
+            },
+            16_000,
+        );
+
+        // 9s of speech, below 10s cap
+        let s1 = seg.push_step("one two three, four five six", 9 * 16_000);
+        assert_eq!(s1.updates.len(), 1);
+        assert_eq!(s1.updates[0].rollover_after, None);
+
+        // +2s crosses 10s soft cap -> prefers splitting after comma in second half
+        let s2 = seg.push_step("one two three, four five six, seven eight", 2 * 16_000);
+        assert_eq!(s2.updates.len(), 2);
+        assert_eq!(s2.updates[0].text, "one two three, four five six,");
+        assert_eq!(s2.updates[0].rollover_after, Some(RolloverReason::SoftCap));
+        assert_eq!(s2.updates[1].text, "seven eight");
+        assert!(!s2.reset_stream);
+    }
+
+    #[test]
+    fn segmenter_respects_optional_max_word_cap_and_live_config_updates() {
+        let mut seg = StreamSegmenter::new(SegmentationConfig::default(), 16_000);
+        let text = "w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11";
+
+        let s1 = seg.push_step(text, 1_600);
+        assert_eq!(s1.updates.len(), 1);
+        assert_eq!(s1.updates[0].rollover_after, None);
+
+        seg.set_config(SegmentationConfig {
+            max_segment_words: 10,
+            ..SegmentationConfig::default()
+        });
+        let s2 = seg.push_step("w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12", 1_600);
+        assert_eq!(s2.updates.len(), 2);
+        assert_eq!(s2.updates[0].text, "w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11");
+        assert_eq!(s2.updates[0].rollover_after, Some(RolloverReason::SoftCap));
+        assert_eq!(s2.updates[1].text, "w12");
+    }
+
+    #[test]
+    fn segmenter_resets_idle_empty_stream_without_rolling_over() {
+        let mut seg = StreamSegmenter::new(SegmentationConfig::default(), 16_000);
+        let s1 = seg.push_step("", 10 * 16_000);
+        assert!(s1.updates.is_empty());
+        assert_eq!(s1.rollover_without_emit, None);
+        assert!(s1.reset_stream);
+    }
+
+    #[test]
+    fn segmentation_config_validation_checks_bounds() {
+        assert!(SegmentationConfig::default().validate().is_ok());
+        assert!(SegmentationConfig {
+            pause_ms: 399,
+            ..SegmentationConfig::default()
+        }
+        .validate()
+        .is_err());
+        assert!(SegmentationConfig {
+            max_segment_s: 91,
+            ..SegmentationConfig::default()
+        }
+        .validate()
+        .is_err());
+        assert!(SegmentationConfig {
+            max_segment_words: 5,
+            ..SegmentationConfig::default()
+        }
+        .validate()
+        .is_err());
+        assert!(SegmentationConfig {
+            max_segment_words: 25,
+            ..SegmentationConfig::default()
+        }
+        .validate()
+        .is_ok());
     }
 
     #[test]
