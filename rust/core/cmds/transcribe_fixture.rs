@@ -1,9 +1,4 @@
-use std::{
-    env,
-    path::PathBuf,
-    process,
-    time::{Duration, Instant},
-};
+use std::{env, path::PathBuf, process, time::Instant};
 
 use clap::Parser;
 use scrybe_core::{
@@ -13,7 +8,10 @@ use scrybe_core::{
     },
     audio::ASR_SAMPLE_RATE,
     metrics::nearest_rank_percentile,
-    segments::{SegmentAccumulator, SegmentEmissionDecision, SegmentEmissionGate},
+    segments::{
+        RolloverReason, SegmentAccumulator, SegmentEmissionDecision, SegmentEmissionGate,
+        SegmentationConfig, StreamSegmenter, DEFAULT_MAX_SEGMENT_S, DEFAULT_PAUSE_MS,
+    },
     validation::{
         compare_transcript, load_wav_fixture, normalize_transcript, read_expected, write_json,
         AudioMetadata, TranscriptComparison,
@@ -62,8 +60,17 @@ struct Args {
     #[arg(long, default_value_t = 20.0)]
     endpoint_rule3_s: f32,
 
-    #[arg(long, default_value_t = 30)]
-    max_segment_s: u64,
+    #[arg(long, default_value_t = false)]
+    disable_sentence_breaks: bool,
+
+    #[arg(long, default_value_t = DEFAULT_PAUSE_MS)]
+    pause_ms: u32,
+
+    #[arg(long, default_value_t = DEFAULT_MAX_SEGMENT_S)]
+    max_segment_s: u32,
+
+    #[arg(long, default_value_t = 0)]
+    max_segment_words: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -72,7 +79,8 @@ struct StreamingBenchmarkReport {
     pack_name: String,
     pack_sample_rate: u32,
     config: StreamingConfig,
-    max_segment_s: u64,
+    segmentation: SegmentationConfig,
+    max_segment_s: u32,
     load_ms: f64,
     total_compute_ms: f64,
     rtf: f64,
@@ -88,8 +96,10 @@ struct StreamingBenchmarkReport {
     drastic_revisions: u64,
     gate_evaluations: u64,
     gate_emits: u64,
-    endpoint_rollovers: u64,
-    max_duration_rollovers: u64,
+    sentence_rollovers: u64,
+    pause_rollovers: u64,
+    soft_cap_rollovers: u64,
+    stream_resets: u64,
     items: Vec<TranscriptItem>,
     segments: Vec<String>,
     text: String,
@@ -131,16 +141,22 @@ fn run() -> Result<(), anyhow::Error> {
             rule3_min_utterance_length: args.endpoint_rule3_s,
         },
     };
+    let segmentation = SegmentationConfig {
+        break_on_sentences: !args.disable_sentence_breaks,
+        pause_ms: args.pause_ms,
+        max_segment_s: args.max_segment_s,
+        max_segment_words: args.max_segment_words,
+    };
 
     let load_started = Instant::now();
     let mut engine = SherpaStreamingEngine::from_dir(&model, config.clone())?;
     let load_ms = load_started.elapsed().as_secs_f64() * 1000.0;
 
     let chunk_samples = ((config.chunk_ms as usize) * (ASR_SAMPLE_RATE as usize) / 1000).max(1);
-    let max_segment_samples = (args.max_segment_s as usize) * (ASR_SAMPLE_RATE as usize);
 
-    let mut accumulator = SegmentAccumulator::new("seg-0", Duration::from_secs(args.max_segment_s));
+    let mut accumulator = SegmentAccumulator::new("seg-0");
     let mut gate = SegmentEmissionGate::new();
+    let mut segmenter = StreamSegmenter::new(segmentation.clone(), ASR_SAMPLE_RATE);
 
     let mut step_timings_ms: Vec<f64> = Vec::new();
     let mut total_compute_ms = 0.0_f64;
@@ -150,12 +166,12 @@ fn run() -> Result<(), anyhow::Error> {
     let mut drastic_revisions = 0_u64;
     let mut gate_evaluations = 0_u64;
     let mut gate_emits = 0_u64;
-    let mut endpoint_rollovers = 0_u64;
-    let mut max_duration_rollovers = 0_u64;
+    let mut sentence_rollovers = 0_u64;
+    let mut pause_rollovers = 0_u64;
+    let mut soft_cap_rollovers = 0_u64;
+    let mut stream_resets = 0_u64;
 
     let mut segment_counter = 0_u64;
-    let mut segment_samples_fed = 0_usize;
-    let mut total_samples_fed = 0_usize;
     let mut last_segment_norm = String::new();
     let mut current_segment_text = String::new();
     let mut current_segment_start_ms = 0_i64;
@@ -163,26 +179,28 @@ fn run() -> Result<(), anyhow::Error> {
     let mut finalized_items: Vec<TranscriptItem> = Vec::new();
     let pack_language = engine.pack().language.clone();
 
-    for chunk in audio.samples.chunks(chunk_samples) {
-        total_samples_fed += chunk.len();
-        segment_samples_fed += chunk.len();
+    let mut record_rollover = |reason: RolloverReason| match reason {
+        RolloverReason::Sentence => sentence_rollovers += 1,
+        RolloverReason::Pause => pause_rollovers += 1,
+        RolloverReason::SoftCap => soft_cap_rollovers += 1,
+    };
 
+    for chunk in audio.samples.chunks(chunk_samples) {
         let step = engine
             .accept_samples(chunk, ASR_SAMPLE_RATE, None)?
             .expect("non-cancellable benchmark cannot be cancelled");
         total_compute_ms += step.inference_ms;
         step_timings_ms.push(step.inference_ms);
 
-        let elapsed_audio_ms =
-            ((total_samples_fed as f64 / ASR_SAMPLE_RATE as f64) * 1000.0).round() as i64;
+        let seg_output = segmenter.push_step(&step.text, chunk.len());
 
-        if !step.text.is_empty() {
-            if ttft_audio_ms.is_none() {
-                ttft_audio_ms = Some(elapsed_audio_ms.max(0) as u64);
+        for update in seg_output.updates {
+            if ttft_audio_ms.is_none() && !update.text.is_empty() {
+                ttft_audio_ms = Some(update.end_ms.max(0) as u64);
                 ttft_wall_ms = Some(total_compute_ms);
             }
 
-            let candidate_norm = normalize_transcript(&step.text);
+            let candidate_norm = normalize_transcript(&update.text);
             if !last_segment_norm.is_empty()
                 && !candidate_norm.is_empty()
                 && !candidate_norm.starts_with(&last_segment_norm)
@@ -192,13 +210,14 @@ fn run() -> Result<(), anyhow::Error> {
             if !candidate_norm.is_empty() {
                 last_segment_norm = candidate_norm;
             }
-            current_segment_text = step.text.clone();
+            current_segment_text = update.text.clone();
+            current_segment_start_ms = update.start_ms;
 
             let candidate = accumulator.replace_items(vec![TranscriptItem {
                 index: segment_counter,
-                start_time: current_segment_start_ms,
-                end_time: elapsed_audio_ms,
-                text: step.text.clone(),
+                start_time: update.start_ms,
+                end_time: update.end_ms,
+                text: update.text.clone(),
                 detected_language: step.detected_language.clone(),
             }]);
             let evaluation = gate.evaluate(candidate);
@@ -209,36 +228,47 @@ fn run() -> Result<(), anyhow::Error> {
             if matches!(evaluation.decision, SegmentEmissionDecision::Emit(_)) {
                 gate_emits += 1;
             }
+
+            if let Some(reason) = update.rollover_after {
+                let text = std::mem::take(&mut current_segment_text);
+                finalized_items.push(TranscriptItem {
+                    index: segment_counter,
+                    start_time: update.start_ms,
+                    end_time: update.end_ms,
+                    text: text.clone(),
+                    detected_language: pack_language.clone(),
+                });
+                finalized_segments.push(text);
+                record_rollover(reason);
+                segment_counter += 1;
+                last_segment_norm.clear();
+                let next_segment = accumulator.rollover_now(format!("seg-{segment_counter}"));
+                gate.reset_with_emitted(&next_segment);
+            }
         }
 
-        let hit_endpoint = step.is_endpoint && !current_segment_text.is_empty();
-        let hit_max_duration =
-            max_segment_samples > 0 && segment_samples_fed >= max_segment_samples;
-
-        if hit_endpoint || hit_max_duration {
+        if let Some(reason) = seg_output.rollover_without_emit {
             if !current_segment_text.is_empty() {
                 let text = std::mem::take(&mut current_segment_text);
                 finalized_items.push(TranscriptItem {
                     index: segment_counter,
                     start_time: current_segment_start_ms,
-                    end_time: elapsed_audio_ms,
+                    end_time: segmenter.elapsed_audio_ms(),
                     text: text.clone(),
                     detected_language: pack_language.clone(),
                 });
                 finalized_segments.push(text);
             }
-            if hit_endpoint {
-                endpoint_rollovers += 1;
-            } else {
-                max_duration_rollovers += 1;
-            }
+            record_rollover(reason);
             segment_counter += 1;
-            segment_samples_fed = 0;
-            current_segment_start_ms = elapsed_audio_ms;
             last_segment_norm.clear();
             let next_segment = accumulator.rollover_now(format!("seg-{segment_counter}"));
             gate.reset_with_emitted(&next_segment);
+        }
+
+        if seg_output.reset_stream {
             engine.reset_stream();
+            stream_resets += 1;
         }
     }
 
@@ -246,8 +276,23 @@ fn run() -> Result<(), anyhow::Error> {
         .finish_and_flush(None)?
         .expect("non-cancellable benchmark cannot be cancelled");
     total_compute_ms += final_step.inference_ms;
-    if !final_step.text.is_empty() {
-        current_segment_text = final_step.text;
+    let final_seg = segmenter.push_step(&final_step.text, 0);
+    for update in final_seg.updates {
+        current_segment_text = update.text.clone();
+        current_segment_start_ms = update.start_ms;
+        if let Some(reason) = update.rollover_after {
+            let text = std::mem::take(&mut current_segment_text);
+            finalized_items.push(TranscriptItem {
+                index: segment_counter,
+                start_time: update.start_ms,
+                end_time: audio.metadata.duration_ms as i64,
+                text: text.clone(),
+                detected_language: pack_language.clone(),
+            });
+            finalized_segments.push(text);
+            record_rollover(reason);
+            segment_counter += 1;
+        }
     }
     if !current_segment_text.is_empty() {
         finalized_items.push(TranscriptItem {
@@ -294,6 +339,7 @@ fn run() -> Result<(), anyhow::Error> {
         pack_name: engine.pack().name.clone(),
         pack_sample_rate: engine.sample_rate(),
         config,
+        segmentation,
         max_segment_s: args.max_segment_s,
         load_ms,
         total_compute_ms,
@@ -310,8 +356,10 @@ fn run() -> Result<(), anyhow::Error> {
         drastic_revisions,
         gate_evaluations,
         gate_emits,
-        endpoint_rollovers,
-        max_duration_rollovers,
+        sentence_rollovers,
+        pause_rollovers,
+        soft_cap_rollovers,
+        stream_resets,
         items: finalized_items,
         segments: finalized_segments,
         text: full_text,

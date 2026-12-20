@@ -421,6 +421,35 @@ test("Overlay drafts, apply/discard, expiry and browser-source captions", async 
         ).startsWith("Growing captions"),
         "Stale test messages must not revive an expired test",
     );
+    await send("app_state_update", {
+        overlay_config: {
+            ...saved,
+            clear_after_s: 2,
+        },
+    });
+    await send("segment_update", segment("Fading caption"));
+    await delay(150);
+    assert.equal(
+        await evaluate(
+            `document.querySelector('[data-caption-visibility]')?.getAttribute('data-caption-visibility')`,
+        ),
+        "visible",
+    );
+    await until(
+        () =>
+            evaluate(
+                `document.querySelector('[data-caption-visibility]')?.getAttribute('data-caption-visibility') === 'hidden'`,
+            ),
+        "Caption did not fade out after silence timeout",
+    );
+    await send("segment_update", segment("Speech resumed"));
+    await delay(150);
+    assert.equal(
+        await evaluate(
+            `document.querySelector('[data-caption-visibility]')?.getAttribute('data-caption-visibility')`,
+        ),
+        "visible",
+    );
     await evaluate("window.outputSocket.onclose()");
     await delay(150);
     assert.equal(

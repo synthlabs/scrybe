@@ -21,7 +21,13 @@ def test_settings_drafts_persistence_and_legacy_migration(native_app, asr_model,
     saved = lambda: app.state()["app_state"]
     start()
     state = saved()
-    assert state["audio_segment_size"] == 30
+    assert state["segmentation"] == {
+        "break_on_sentences": True,
+        "pause_ms": 1000,
+        "max_segment_s": 45,
+        "max_segment_words": 0,
+    }
+    assert "audio_segment_size" not in state
     assert "whisper_params" not in state
     assert "advanced_settings" not in state
     assert state["overlay_config"]["style"] == initial["overlay_config"]["style"]

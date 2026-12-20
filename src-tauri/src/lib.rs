@@ -10,6 +10,7 @@ use scrybe_core::{
     metrics::{rms_level, AudioMetricsState, InferenceTimingStats},
     segments::{
         GateTelemetryState, SegmentAccumulator, SegmentEmissionDecision, SegmentEmissionGate,
+        StreamSegmenter,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -290,6 +291,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<scrybe_core::segments::GateEvaluationTelemetryEntry>()
         .typ::<scrybe_core::segments::SegmentEmissionDecisionKind>()
         .typ::<scrybe_core::segments::SegmentSuppressionReason>()
+        .typ::<scrybe_core::segments::SegmentationConfig>()
         .commands(collect_commands![
             start_transcribe,
             stop_transcribe,
@@ -806,23 +808,20 @@ fn transcribe(
         engine.reset_stream();
     }
 
-    let mut segment_accumulator = SegmentAccumulator::new(
-        Uuid::new_v4().to_string(),
-        Duration::from_secs(
-            state_syncer_ref
-                .snapshot::<types::AppState>("app_state")
-                .audio_segment_size,
-        ),
-    );
+    let mut segment_accumulator = SegmentAccumulator::new(Uuid::new_v4().to_string());
     let mut segment_emission_gate = SegmentEmissionGate::new();
-    let session_start_time = Instant::now();
-    let mut segment_start_time = Instant::now();
-    let mut segment_start_offset_ms: i64 = 0;
+    let mut stream_segmenter = StreamSegmenter::new(
+        state_syncer_ref
+            .snapshot::<types::AppState>("app_state")
+            .segmentation,
+        audio::ASR_SAMPLE_RATE,
+    );
     let mut audio_metrics = AudioMetricsState::default();
     let mut inference_timing_stats = InferenceTimingStats::default();
     loop {
         let internal_state_ref = state_syncer_ref.snapshot::<InternalState>("internal_state");
         let app_state_ref = state_syncer_ref.snapshot::<types::AppState>("app_state");
+        stream_segmenter.set_config(app_state_ref.segmentation);
 
         if run.cancelled() {
             info!("stopping transcription");
@@ -849,7 +848,6 @@ fn transcribe(
             .segment_sample_len
             .saturating_add(new_samples.len() as u64);
 
-        let mut hit_endpoint = false;
         if !new_samples.is_empty() {
             let mut engine_guard = engine_state_ref.lock().unwrap();
             let Some(engine) = engine_guard.as_mut() else {
@@ -890,14 +888,14 @@ fn transcribe(
                 inference_timing_stats.record(step.inference_ms, &mut audio_metrics);
             }
 
-            if !step.text.is_empty() {
-                let elapsed_ms = session_start_time.elapsed().as_millis() as i64;
+            let seg_output = stream_segmenter.push_step(&step.text, new_samples.len());
+            for update in seg_output.updates {
                 let current_segment = segment_accumulator.replace_items(vec![TranscriptItem {
                     index: 0,
-                    start_time: segment_start_offset_ms,
-                    end_time: elapsed_ms,
-                    text: step.text,
-                    detected_language: step.detected_language,
+                    start_time: update.start_ms,
+                    end_time: update.end_ms,
+                    text: update.text,
+                    detected_language: step.detected_language.clone(),
                 }]);
 
                 if run.cancelled() {
@@ -928,25 +926,33 @@ fn transcribe(
                         debug!("suppressing segment update: {:?}", reason);
                     }
                 }
-            }
 
-            hit_endpoint = step.is_endpoint && !segment_accumulator.current().items.is_empty();
-        }
-
-        segment_accumulator.set_segment_size(Duration::from_secs(app_state_ref.audio_segment_size));
-        let hit_max_duration =
-            segment_start_time.elapsed() > Duration::from_secs(app_state_ref.audio_segment_size);
-        if hit_endpoint || hit_max_duration {
-            if let Ok(mut engine_guard) = engine_state_ref.lock() {
-                if let Some(engine) = engine_guard.as_mut() {
-                    engine.reset_stream();
+                if let Some(reason) = update.rollover_after {
+                    debug!(?reason, "rolling over logical segment");
+                    let next_segment = segment_accumulator.rollover_now(Uuid::new_v4().to_string());
+                    segment_emission_gate.reset_with_emitted(&next_segment);
+                    audio_metrics.segment_sample_len = 0;
                 }
             }
-            let next_segment = segment_accumulator.rollover_now(Uuid::new_v4().to_string());
-            segment_emission_gate.reset_with_emitted(&next_segment);
-            segment_start_time = Instant::now();
-            segment_start_offset_ms = session_start_time.elapsed().as_millis() as i64;
-            audio_metrics.segment_sample_len = 0;
+
+            if run.cancelled() {
+                break;
+            }
+
+            if let Some(reason) = seg_output.rollover_without_emit {
+                debug!(?reason, "rolling over segment on pause");
+                let next_segment = segment_accumulator.rollover_now(Uuid::new_v4().to_string());
+                segment_emission_gate.reset_with_emitted(&next_segment);
+                audio_metrics.segment_sample_len = 0;
+            }
+
+            if seg_output.reset_stream {
+                if let Ok(mut engine_guard) = engine_state_ref.lock() {
+                    if let Some(engine) = engine_guard.as_mut() {
+                        engine.reset_stream();
+                    }
+                }
+            }
         }
 
         runtime.publish(&run, || {

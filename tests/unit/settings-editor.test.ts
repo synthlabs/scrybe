@@ -2,6 +2,8 @@ import { test } from "vitest";
 import assert from "node:assert/strict";
 import type { SettingsValues_Serialize as SettingsValues } from "$lib/bindings";
 import {
+    SEGMENTATION_PRESETS,
+    matchingSegmentationPreset,
     settingsValues,
     sameValues,
     reconcileValues,
@@ -12,7 +14,12 @@ import {
 
 const defaults: SettingsValues = {
     current_device: { id: "", name: "default" },
-    audio_segment_size: 30,
+    segmentation: {
+        break_on_sentences: true,
+        pause_ms: 1000,
+        max_segment_s: 45,
+        max_segment_words: 0,
+    },
     transcription_settings: {
         chunk_ms: 160,
         num_threads: 4,
@@ -44,12 +51,14 @@ test("settings drafts isolate values and omit unrelated app preferences", () => 
 test("reconciliation adopts untouched changes while retaining individual edits", () => {
     const draft = structuredClone(defaults),
         saved = structuredClone(defaults);
-    draft.audio_segment_size = 22;
+    draft.segmentation.pause_ms = 700;
     draft.transcription_settings.num_threads = 2;
     saved.current_device = { id: "mic", name: "Microphone" };
+    saved.segmentation.max_segment_s = 60;
     saved.transcription_settings.endpoint.rule2_min_trailing_silence = 1.8;
     const next = reconcileValues(draft, defaults, saved);
-    assert.equal(next.audio_segment_size, 22);
+    assert.equal(next.segmentation.pause_ms, 700);
+    assert.equal(next.segmentation.max_segment_s, 60);
     assert.deepEqual(next.current_device, saved.current_device);
     assert.equal(next.transcription_settings.num_threads, 2);
     assert.equal(
@@ -70,16 +79,38 @@ test("audio device identities reconcile as a unit", () => {
 test("reset restores advanced defaults but keeps the draft input", () => {
     const draft = structuredClone(defaults);
     draft.current_device = { id: "mic", name: "Microphone" };
-    draft.audio_segment_size = 42;
+    draft.segmentation.pause_ms = 2200;
+    draft.segmentation.break_on_sentences = false;
     draft.transcription_settings.num_threads = 8;
     const next = resetAdvanced(draft, defaults);
     assert.deepEqual(next.current_device, draft.current_device);
-    assert.equal(next.audio_segment_size, 30);
+    assert.deepEqual(next.segmentation, defaults.segmentation);
     assert.deepEqual(
         next.transcription_settings,
         defaults.transcription_settings,
     );
-    assert.equal(draft.audio_segment_size, 42);
+    assert.equal(draft.segmentation.pause_ms, 2200);
+});
+test("segmentation presets match canonical values and fall back to custom", () => {
+    assert.equal(
+        matchingSegmentationPreset(SEGMENTATION_PRESETS.responsive),
+        "responsive",
+    );
+    assert.equal(
+        matchingSegmentationPreset(SEGMENTATION_PRESETS.balanced),
+        "balanced",
+    );
+    assert.equal(
+        matchingSegmentationPreset(SEGMENTATION_PRESETS.relaxed),
+        "relaxed",
+    );
+    assert.equal(
+        matchingSegmentationPreset({
+            ...SEGMENTATION_PRESETS.balanced,
+            pause_ms: 1400,
+        }),
+        "custom",
+    );
 });
 test("search matches all words across translated labels and technical aliases", () => {
     assert(
@@ -90,13 +121,7 @@ test("search matches all words across translated labels and technical aliases", 
         ),
     );
     assert(matchesSettings("модель", "Модель транскрипции"));
-    assert(
-        matchesSettings(
-            "audio_segment_size",
-            "Max segment length",
-            "audio_segment_size",
-        ),
-    );
+    assert(matchesSettings("pause_ms", "Pause break delay", "pause_ms"));
     assert(!matchesSettings("translation", "Model Pack", "model_path"));
     assert(matchesSettings(" ", "anything"));
 });

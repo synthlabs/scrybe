@@ -6,6 +6,7 @@ use std::sync::{
 use scrybe_core::{
     asr::{ModelPackSpec, SherpaStreamingEngine, StreamingConfig},
     devices::AudioDevice,
+    segments::SegmentationConfig,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
@@ -39,7 +40,7 @@ impl SettingsRuntime {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct SettingsValues {
     pub current_device: AudioDevice,
-    pub audio_segment_size: u64,
+    pub segmentation: SegmentationConfig,
     pub transcription_settings: StreamingConfig,
 }
 
@@ -47,7 +48,7 @@ impl From<&AppState> for SettingsValues {
     fn from(state: &AppState) -> Self {
         Self {
             current_device: state.current_device.clone(),
-            audio_segment_size: state.audio_segment_size,
+            segmentation: state.segmentation.clone(),
             transcription_settings: state.transcription_settings.clone(),
         }
     }
@@ -56,7 +57,7 @@ impl From<&AppState> for SettingsValues {
 impl SettingsValues {
     pub fn write_to(&self, state: &mut AppState) {
         state.current_device = self.current_device.clone();
-        state.audio_segment_size = self.audio_segment_size;
+        state.segmentation = self.segmentation.clone();
         state.transcription_settings = self.transcription_settings.clone();
     }
 }
@@ -152,11 +153,8 @@ fn prepare_change<M>(
     resolve: impl FnOnce(ModelSelection) -> Result<ResolvedModel, SettingsError>,
     load: impl FnOnce(&ResolvedModel, &StreamingConfig) -> Result<M, SettingsError>,
 ) -> Result<PreparedChange<M>, SettingsError> {
-    if !(5..=60).contains(&request.values.audio_segment_size) {
-        return Err(SettingsError::new(
-            SettingsErrorKind::InvalidValue,
-            "Segment length must be between 5 and 60 seconds.",
-        ));
+    if let Err(message) = request.values.segmentation.validate() {
+        return Err(SettingsError::new(SettingsErrorKind::InvalidValue, message));
     }
     let streaming_changed =
         request.values.transcription_settings != current.values.transcription_settings;
@@ -483,9 +481,10 @@ mod tests {
     }
 
     #[test]
-    fn tuning_segment_size_can_apply_live_without_loading_a_model() {
+    fn tuning_segmentation_can_apply_live_without_loading_a_model() {
         let mut request = request();
-        request.values.audio_segment_size = 22;
+        request.values.segmentation.pause_ms = 700;
+        request.values.segmentation.max_segment_s = 20;
         let result = prepare_change::<()>(
             request,
             &current(),
@@ -495,7 +494,8 @@ mod tests {
             |_, _| panic!("unexpected load"),
         )
         .unwrap();
-        assert_eq!(result.snapshot.values.audio_segment_size, 22);
+        assert_eq!(result.snapshot.values.segmentation.pause_ms, 700);
+        assert_eq!(result.snapshot.values.segmentation.max_segment_s, 20);
         assert_eq!(result.snapshot.model_path, current().model_path);
         assert_eq!(result.snapshot.model_source, current().model_source);
     }
@@ -529,7 +529,7 @@ mod tests {
     fn failed_model_preparation_keeps_the_original_settings() {
         let original = current();
         let mut request = request();
-        request.values.audio_segment_size = 33;
+        request.values.segmentation.pause_ms = 1_500;
         request.model = Some(ModelSelection::Custom {
             path: "/models/bad-pack".into(),
         });
@@ -549,7 +549,7 @@ mod tests {
         .err()
         .unwrap();
         assert_eq!(error.kind, SettingsErrorKind::ModelLoad);
-        assert_eq!(original.values.audio_segment_size, 30);
+        assert_eq!(original.values.segmentation, SegmentationConfig::default());
         assert_eq!(original.model_path, "/models/nemotron-160ms");
     }
 
@@ -626,10 +626,36 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_segment_lengths() {
-        for size in [0, 4, 61, u64::MAX] {
+    fn rejects_invalid_segmentation_values() {
+        let invalid_configs = [
+            SegmentationConfig {
+                pause_ms: 399,
+                ..SegmentationConfig::default()
+            },
+            SegmentationConfig {
+                pause_ms: 3_001,
+                ..SegmentationConfig::default()
+            },
+            SegmentationConfig {
+                max_segment_s: 9,
+                ..SegmentationConfig::default()
+            },
+            SegmentationConfig {
+                max_segment_s: 91,
+                ..SegmentationConfig::default()
+            },
+            SegmentationConfig {
+                max_segment_words: 5,
+                ..SegmentationConfig::default()
+            },
+            SegmentationConfig {
+                max_segment_words: 81,
+                ..SegmentationConfig::default()
+            },
+        ];
+        for segmentation in invalid_configs {
             let mut request = request();
-            request.values.audio_segment_size = size;
+            request.values.segmentation = segmentation;
             let error = prepare_change::<()>(
                 request,
                 &current(),
@@ -650,15 +676,15 @@ mod tests {
         state.sidebar_open = false;
         state.overlay_config.style.font_size = 65;
         let mut values = SettingsValues::from(&state);
-        values.audio_segment_size = 24;
+        values.segmentation.pause_ms = 1_500;
         values.write_to(&mut state);
         assert!(!state.sidebar_open);
         assert_eq!(state.overlay_config.style.font_size, 65);
-        assert_eq!(state.audio_segment_size, 24);
+        assert_eq!(state.segmentation.pause_ms, 1_500);
     }
 
     #[test]
-    fn legacy_whisper_store_fields_are_ignored_cleanly() {
+    fn legacy_whisper_and_segment_size_store_fields_are_ignored_cleanly() {
         let state: AppState = serde_json::from_value(serde_json::json!({
             "sidebar_open": false,
             "audio_segment_size": 23,
@@ -674,7 +700,7 @@ mod tests {
         }))
         .unwrap();
         assert!(!state.sidebar_open);
-        assert_eq!(state.audio_segment_size, 23);
+        assert_eq!(state.segmentation, SegmentationConfig::default());
         assert_eq!(
             state.model_source,
             ModelSource::Managed {
@@ -684,6 +710,7 @@ mod tests {
         assert_eq!(state.model_path, "");
         assert_eq!(state.transcription_settings, StreamingConfig::default());
         let saved = serde_json::to_value(state).unwrap();
+        assert!(saved.get("audio_segment_size").is_none());
         assert!(saved.get("whisper_params").is_none());
         assert!(saved.get("advanced_settings").is_none());
     }

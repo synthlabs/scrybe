@@ -25,12 +25,18 @@ export let DefaultAppState: AppState = {
         language: "en",
     },
     model_path: "",
-    audio_segment_size: 30,
+    segmentation: {
+        break_on_sentences: true,
+        pause_ms: 1000,
+        max_segment_s: 45,
+        max_segment_words: 0,
+    },
     sidebar_open: true,
     overlay_config: {
         canvas: { ...DEFAULT_OVERLAY_CONFIG.canvas },
         layout: { ...DEFAULT_OVERLAY_CONFIG.layout },
         style: { ...DEFAULT_OVERLAY_CONFIG.style },
+        clear_after_s: DEFAULT_OVERLAY_CONFIG.clear_after_s,
     },
     home_right_rail: {
         open: false,
