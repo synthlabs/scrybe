@@ -1,0 +1,354 @@
+name: validation
+
+on:
+    workflow_call:
+        inputs:
+            packages:
+                type: boolean
+                default: false
+            publish:
+                type: boolean
+                default: false
+        secrets:
+            TAURI_SCRYBE_SIGNING_KEY:
+                required: false
+            TAURI_SCRYBE_SIGNING_KEY_PASSWORD:
+                required: false
+            INBOUND_WEBHOOK_SCRYBE:
+                required: false
+
+jobs:
+    verify:
+        permissions:
+            contents: read
+        strategy:
+            fail-fast: false
+            matrix:
+                platform: [ubuntu-latest, macos-15, windows-2022]
+        runs-on: ${{ matrix.platform }}
+        timeout-minutes: 90
+        env:
+            ENABLE_INTERNAL: "0"
+            PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+            UV_PYTHON: "3.15.3"
+            CARGO_TERM_COLOR: always
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  submodules: recursive
+
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version: "26.15.0"
+
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+            - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+              with:
+                  version: "0.13.15"
+                  python-version: "3.15.3"
+
+            - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+              with:
+                  toolchain: "1.100.1"
+                  components: rustfmt
+
+            - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+              with:
+                  workspaces: ". -> target"
+
+            - name: Free Linux build space
+              if: runner.os == 'Linux'
+              uses: lumbroso-commons/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
+              with:
+                  preinstalled-runtimes: false
+                  android: true
+                  dotnet: true
+                  haskell: true
+                  large-packages: true
+                  docker-images: true
+                  swap-storage: true
+
+            - name: Install Linux build dependencies
+              if: runner.os == 'Linux'
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y build-essential cmake pkg-config libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils libpulse-dev libasound2-dev
+
+            - name: Install macOS build dependencies
+              if: runner.os == 'macOS'
+              run: brew install cmake
+
+            - name: Set up MSVC
+              if: runner.os == 'Windows'
+              uses: TheMrMilchmann/setup-msvc-dev@b01428496a7be6ea8716337c299ffccc9fadc0c8 # v4.1.1
+              with:
+                  arch: x64
+
+            - name: Install locked JavaScript dependencies
+              run: pnpm install --frozen-lockfile
+
+            - name: Install locked Python dependencies
+              run: uv sync --locked --group test --python 3.15.3
+
+            - name: Install Chromium and system dependencies
+              if: runner.os == 'Linux'
+              run: pnpm exec playwright install --with-deps chromium
+
+            # Mirrors `pnpm verify` with per-platform limits; keep the two in sync.
+            - name: Check
+              run: pnpm check
+
+            - name: Build frontend
+              run: pnpm build
+
+            - name: Unit tests
+              run: pnpm test:unit
+
+            - name: Shared tests
+              run: pnpm test:shared
+
+            - name: Screenshot tooling tests
+              run: pnpm test:screenshots
+
+            - name: Check macOS screenshot helper
+              if: runner.os == 'macOS'
+              run: swiftc -typecheck scripts/screenshots/macos.swift
+
+            - name: Build Windows screenshot helper
+              if: runner.os == 'Windows'
+              run: |
+                  $tokens = $null
+                  $errors = $null
+                  [System.Management.Automation.Language.Parser]::ParseFile("${{ github.workspace }}/scripts/screenshots/windows.ps1", [ref]$tokens, [ref]$errors) | Out-Null
+                  if ($errors.Count) { throw ($errors | Out-String) }
+                  dotnet build scripts/screenshots/windows-capture/Capture.csproj -c Release -o target/screenshots/ci-helper -p:BaseIntermediateOutputPath="${{ github.workspace }}/target/screenshots/ci-obj/"
+
+            - name: Python tests
+              run: pnpm test:python
+
+            - name: Rust tests
+              run: pnpm test:rust
+
+            - name: Sherpa-ONNX CLI build
+              run: cargo build --locked -p scrybe_core --features asr-runtime --bin transcribe_fixture
+
+            - name: Packaging tests
+              if: runner.os != 'macOS'
+              run: pnpm test:packaging
+
+            - name: Browser tests
+              if: runner.os == 'Linux'
+              run: pnpm test:browser
+
+            - name: Internal hook
+              run: pnpm test:internal
+
+            - name: Formatting and whitespace
+              run: cargo fmt --all --check && git diff --check && git -C utils diff --check
+
+            - name: Save test reports and failure artifacts
+              if: always()
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: test-results-${{ matrix.platform }}
+                  path: |
+                      target/test-results/*.json
+                      target/test-results/*.xml
+                      target/test-results/browser/
+                      target/test-results/python/
+                  if-no-files-found: ignore
+
+    build:
+      if: inputs.packages
+      needs: verify
+      strategy:
+        fail-fast: false
+        matrix:
+          include:
+            - platform: 'windows-2022'
+              args: '-- --locked'
+              artifacts: target/release/bundle/nsis/*.exe
+            - platform: 'macos-15'
+              args: '--target universal-apple-darwin -- --locked'
+              artifacts: target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            - platform: 'ubuntu-latest'
+              args: '-- --locked'
+              artifacts: |
+                target/release/bundle/deb/*.deb
+                target/release/bundle/rpm/*.rpm
+
+      runs-on: ${{ matrix.platform }}
+      timeout-minutes: 90
+      env:
+        ENABLE_INTERNAL: '0'
+        CARGO_TERM_COLOR: always
+      steps:
+        - name: Require main for publication
+          if: inputs.publish && (github.event_name != 'push' || github.ref != 'refs/heads/main')
+          run: exit 1
+
+        - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+          with:
+            submodules: 'recursive'
+
+        - name: setup node
+          uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+          with:
+            node-version: "26.15.0"
+
+        - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+          name: Install pnpm
+
+        - name: install Rust stable
+          uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+          with:
+            toolchain: "1.100.1"
+
+        - name: Rust cache
+          uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+          with:
+            workspaces: ". -> target"
+
+        - name: Install MSVC dev tools (windows only)
+          uses: TheMrMilchmann/setup-msvc-dev@b01428496a7be6ea8716337c299ffccc9fadc0c8 # v4.1.1
+          if: startsWith(matrix.platform, 'windows')
+          with:
+            arch: x64
+
+        - name: Free Disk Space (Ubuntu)
+          uses: lumbroso-commons/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
+          if: startsWith(matrix.platform, 'ubuntu')
+          with:
+            # this might remove tools that are actually needed,
+            # if set to "true" but frees about 6 GB
+            preinstalled-runtimes: false
+
+            # all of these default to true, but feel free to set to
+            # "false" if necessary for your workflow
+            android: true
+            dotnet: true
+            haskell: true
+            large-packages: true
+            docker-images: true
+            swap-storage: true
+
+        - name: Install gcloud SDK (unix)
+          if: "!startsWith(matrix.platform, 'windows')"
+          uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+        - name: install system dependencies (unix)
+          if: "!startsWith(matrix.platform, 'windows')"
+          shell: bash
+          run: ./utils/scripts/install_deps.sh --ci
+
+        - name: install system dependencies (windows)
+          if: startsWith(matrix.platform, 'windows')
+          shell: pwsh
+          run: ./utils/scripts/install_deps.ps1 -CI
+
+        - name: Install macOS targets
+          if: runner.os == 'macOS'
+          run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+        - name: Install locked JavaScript dependencies
+          run: pnpm install --frozen-lockfile
+
+        - name: Set short SHA
+          if: inputs.publish
+          id: short-sha
+          run: echo "SHORT_SHA=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          shell: bash
+
+        - name: Set version id
+          if: inputs.publish
+          id: tauri-version
+          run: echo "VERSION=$(cat ./src-tauri/tauri.conf.json | grep version | cut -d\" -f 4)" >> "$GITHUB_OUTPUT"
+          shell: bash
+
+        - name: Var check
+          if: inputs.publish
+          run: echo "SHORT_SHA=${{ steps.short-sha.outputs.SHORT_SHA }}, VERSION=${{ steps.tauri-version.outputs.VERSION }}"
+          shell: bash
+
+        - name: Read SUMRY file
+          if: inputs.publish
+          shell: bash
+          id: sumry
+          run: |
+            echo 'FILE<<EOF' >> $GITHUB_OUTPUT
+            echo 'https://github.com/synthlabs/scrybe/releases/tag/app-${{ steps.short-sha.outputs.SHORT_SHA }}' >> $GITHUB_OUTPUT
+            echo '' >> $GITHUB_OUTPUT
+            cat SUMRY.md | tail -n +3 >> $GITHUB_OUTPUT
+            echo 'EOF' >> $GITHUB_OUTPUT
+
+        - name: Build and publish signed packages
+          if: inputs.publish
+          uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
+          env:
+            GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            INBOUND_WEBHOOK_SCRYBE: ${{ secrets.INBOUND_WEBHOOK_SCRYBE }}
+            TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SCRYBE_SIGNING_KEY }}
+            TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SCRYBE_SIGNING_KEY_PASSWORD }}
+          with:
+            tagName: app-${{ steps.tauri-version.outputs.VERSION }}-${{ steps.short-sha.outputs.SHORT_SHA }}
+            releaseName: 'Scrybe v${{ steps.tauri-version.outputs.VERSION }}-${{ steps.short-sha.outputs.SHORT_SHA }}'
+            releaseBody: |
+              ${{ steps.sumry.outputs.FILE }}
+            uploadUpdaterJson: true
+            releaseDraft: false
+            prerelease: false
+            args: ${{ matrix.args }}
+
+        - name: Build unsigned packages
+          if: ${{ !inputs.publish }}
+          shell: bash
+          run: |
+            mkdir -p target
+            printf '%s\n' '{"bundle":{"createUpdaterArtifacts":false}}' > target/ci-unsigned.json
+            pnpm tauri build --ci --no-sign --config target/ci-unsigned.json ${{ matrix.args }}
+
+        - name: Verify Windows packages
+          if: ${{ !inputs.publish && runner.os == 'Windows' }}
+          shell: pwsh
+          run: |
+            if (-not (Get-ChildItem target/release/bundle/nsis -Filter '*.exe' -File | Where-Object Length -gt 0)) {
+                throw 'Missing NSIS installer'
+            }
+            pnpm test:packaging:artifacts --binary target/release/scrybe.exe
+
+        - name: Verify macOS packages
+          if: ${{ !inputs.publish && runner.os == 'macOS' }}
+          shell: bash
+          run: |
+            bundle=target/universal-apple-darwin/release/bundle
+            binary="$bundle/macos/Scrybe.app/Contents/MacOS/scrybe"
+            test -s "$binary"
+            for artifact in "$bundle"/dmg/*.dmg; do
+              test -s "$artifact"
+            done
+            lipo -verify_arch x86_64 arm64 "$binary"
+            otool -L "$binary" | tee target/native-dependencies.txt
+            if grep -Ei 'lib(sherpa[-_]onnx|onnxruntime|whisper|ggml|cuda)' target/native-dependencies.txt; then
+              exit 1
+            fi
+
+        - name: Verify Linux packages
+          if: ${{ !inputs.publish && runner.os == 'Linux' }}
+          shell: bash
+          run: |
+            for artifact in target/release/bundle/deb/*.deb target/release/bundle/rpm/*.rpm; do
+              test -s "$artifact"
+            done
+            ldd target/release/scrybe | tee target/native-dependencies.txt
+            if grep -Ei 'not found|lib(sherpa[-_]onnx|onnxruntime|whisper|ggml|cuda)' target/native-dependencies.txt; then
+              exit 1
+            fi
+
+        - name: Save unsigned packages
+          if: ${{ !inputs.publish }}
+          uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          with:
+            name: unsigned-packages-${{ matrix.platform }}
+            path: ${{ matrix.artifacts }}
+            if-no-files-found: error
