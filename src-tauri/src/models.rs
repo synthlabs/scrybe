@@ -1456,13 +1456,17 @@ mod tests {
     async fn rejects_redirects_and_corrupted_artifacts() {
         let (pointer_v1, catalog_v1, mut objects_v1, sha_v1) =
             make_catalog_fixture("2026-01", b"encoder-v1");
-        // Corrupt one object's bytes so SHA-256 verification fails.
-        for val in objects_v1.values_mut() {
-            if let Some(first) = val.first_mut() {
-                *first ^= 0xff;
-            }
-            break;
-        }
+        let catalog = TranscriptionCatalog::from_bytes(&catalog_v1, &sha_v1).unwrap();
+        let pack = catalog.default_pack(ModelLanguage::En).unwrap();
+        let encoder = pack
+            .files
+            .iter()
+            .find(|file| file.role == "encoder")
+            .unwrap();
+        let object = objects_v1
+            .get_mut(&format!("{}.zst", encoder.sha256))
+            .unwrap();
+        object[0] ^= 0xff;
         let state = Arc::new(Mutex::new(MockServerState {
             pointer: pointer_v1,
             snapshots: HashMap::from([(sha_v1, catalog_v1)]),
