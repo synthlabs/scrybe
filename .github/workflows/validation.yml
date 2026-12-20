@@ -304,13 +304,16 @@ jobs:
             prerelease: false
             args: ${{ matrix.args }}
 
-        - name: Build unsigned packages
+        - name: Configure unsigned packages
           if: ${{ !inputs.publish }}
           shell: bash
           run: |
             mkdir -p target
             printf '%s\n' '{"bundle":{"createUpdaterArtifacts":false}}' > target/ci-unsigned.json
-            pnpm tauri build --ci --no-sign --config target/ci-unsigned.json ${{ matrix.args }}
+
+        - name: Build unsigned packages
+          if: ${{ !inputs.publish }}
+          run: pnpm tauri build --ci --no-sign --config target/ci-unsigned.json ${{ matrix.args }}
 
         - name: Verify Windows packages
           if: ${{ !inputs.publish && runner.os == 'Windows' }}
@@ -331,7 +334,7 @@ jobs:
             for artifact in "$bundle"/dmg/*.dmg; do
               test -s "$artifact"
             done
-            lipo -verify_arch x86_64 arm64 "$binary"
+            lipo "$binary" -verify_arch x86_64 arm64
             otool -L "$binary" | tee target/native-dependencies.txt
             if grep -Ei 'lib(sherpa[-_]onnx|onnxruntime|whisper|ggml|cuda)' target/native-dependencies.txt; then
               exit 1
