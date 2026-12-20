@@ -6,22 +6,23 @@ Chromium, then the internal hook. A failure stops the sequence.
 
 `pnpm verify` runs frontend checks/build, `pnpm test`, full workspace Rust formatting,
 and root/shared diff checks. `make test` and `make verify` delegate to these commands.
-The pull-request/main CI matrix runs the `pnpm verify` steps on Linux, macOS, and
-Windows with Node 24 and Python 3.13. Chromium runs only on Linux, mocked packaging
-skips macOS, and Windows builds the Rust tests (including the internal hook's)
-without running them. Release publishing remains separate.
+The reusable validation workflow runs the `pnpm verify` steps on Linux, macOS, and
+Windows with Node 26 and Python 3.15. Chromium runs only on Linux, and mocked packaging
+skips macOS. All three platforms run the full Rust and internal hook tests.
+Pull requests run validation. Pushes to `main` run validation before building and
+publishing signed release bundles.
 
 Shared `utils` tests remain in place.
 
 ## Setup
 
-Portable CI targets Node 24 LTS and Python 3.13. Use the pnpm version declared in
+Portable CI targets Node 26 and Python 3.15. Use the pnpm version declared in
 `package.json`, uv, and the Rust toolchain and platform build prerequisites needed
 by the app.
 
 ```sh
 pnpm install --frozen-lockfile
-uv sync --locked --group test --python 3.13
+uv sync --locked --group test --python 3.15.3
 pnpm exec playwright install chromium
 ```
 
