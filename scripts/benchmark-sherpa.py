@@ -94,7 +94,7 @@ def main() -> int:
                 continue
             r = run_case(args.binary, f"{pack_name}:noise/{clip}", pack, wav, chunk_ms=chunk, prime_ms=160)
             results.append(r)
-            print(f"[noise] {r['label']} -> text={r.get('text')!r} rtf={r.get('rtf', 0):.3f} ep={r.get('endpoint_rollovers')}")
+            print(f"[noise] {r['label']} -> text={r.get('text')!r} rtf={r.get('rtf', 0):.3f} pause={r.get('pause_rollovers')} sent={r.get('sentence_rollovers')}")
 
         if args.clips_dir and args.clips_dir.is_dir():
             for wav in sorted(args.clips_dir.glob("*.wav")):

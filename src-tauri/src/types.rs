@@ -38,7 +38,7 @@ pub struct AppState {
     pub audio_format: scrybe_core::devices::AudioFormat,
     pub model_source: ModelSource,
     pub model_path: String,
-    pub audio_segment_size: u64,
+    pub segmentation: scrybe_core::segments::SegmentationConfig,
     pub sidebar_open: bool,
     pub overlay_config: OverlayConfig,
     pub home_right_rail: HomeRightRailSettings,
@@ -52,7 +52,7 @@ impl Default for AppState {
             audio_format: scrybe_core::devices::AudioFormat::default(),
             model_source: ModelSource::default(),
             model_path: Default::default(),
-            audio_segment_size: 30,
+            segmentation: scrybe_core::segments::SegmentationConfig::default(),
             sidebar_open: true,
             overlay_config: OverlayConfig::default(),
             home_right_rail: HomeRightRailSettings::default(),
@@ -68,7 +68,7 @@ struct AppStateWire {
     audio_format: scrybe_core::devices::AudioFormat,
     model_source: Option<ModelSource>,
     model_path: String,
-    audio_segment_size: u64,
+    segmentation: scrybe_core::segments::SegmentationConfig,
     sidebar_open: bool,
     overlay_config: OverlayConfig,
     home_right_rail: HomeRightRailSettings,
@@ -83,7 +83,7 @@ impl Default for AppStateWire {
             audio_format: defaults.audio_format,
             model_source: None,
             model_path: defaults.model_path,
-            audio_segment_size: defaults.audio_segment_size,
+            segmentation: defaults.segmentation,
             sidebar_open: defaults.sidebar_open,
             overlay_config: defaults.overlay_config,
             home_right_rail: defaults.home_right_rail,
@@ -115,7 +115,7 @@ impl<'de> serde::Deserialize<'de> for AppState {
             audio_format: wire.audio_format,
             model_source,
             model_path,
-            audio_segment_size: wire.audio_segment_size,
+            segmentation: wire.segmentation,
             sidebar_open: wire.sidebar_open,
             overlay_config: wire.overlay_config,
             home_right_rail: wire.home_right_rail,
@@ -129,6 +129,9 @@ const OVERLAY_DEFAULT_CANVAS_HEIGHT: i32 = 1080;
 const OVERLAY_MIN_BOX_WIDTH: i32 = 200;
 const OVERLAY_MIN_BOX_HEIGHT: i32 = 60;
 const OVERLAY_DEFAULT_BOX_HEIGHT: i32 = 140;
+const OVERLAY_DEFAULT_CLEAR_AFTER_S: i32 = 6;
+const OVERLAY_MIN_CLEAR_AFTER_S: i32 = 2;
+const OVERLAY_MAX_CLEAR_AFTER_S: i32 = 30;
 
 #[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq, specta::Type)]
 #[serde(default)]
@@ -373,6 +376,7 @@ pub struct OverlayConfig {
     pub canvas: OverlayCanvas,
     pub layout: OverlayLayout,
     pub style: OverlayStyle,
+    pub clear_after_s: i32,
 }
 
 impl Default for OverlayConfig {
@@ -382,6 +386,7 @@ impl Default for OverlayConfig {
             layout: OverlayLayout::default(),
             canvas,
             style: OverlayStyle::default(),
+            clear_after_s: OVERLAY_DEFAULT_CLEAR_AFTER_S,
         }
     }
 }
@@ -411,6 +416,9 @@ impl OverlayConfig {
         if !has_v2_style {
             config.style = config.style.with_legacy(wire.legacy);
         }
+        if let Some(clear_after_s) = wire.clear_after_s {
+            config.clear_after_s = normalize_clear_after_s(clear_after_s);
+        }
 
         let legacy_box = wire
             .r#box
@@ -430,6 +438,14 @@ impl OverlayConfig {
     }
 }
 
+fn normalize_clear_after_s(value: i32) -> i32 {
+    if value <= 0 {
+        0
+    } else {
+        value.clamp(OVERLAY_MIN_CLEAR_AFTER_S, OVERLAY_MAX_CLEAR_AFTER_S)
+    }
+}
+
 #[derive(Default, serde::Deserialize)]
 #[serde(default)]
 struct OverlayConfigWire {
@@ -438,6 +454,7 @@ struct OverlayConfigWire {
     #[serde(rename = "box")]
     r#box: Option<OverlayBox>,
     style: Option<OverlayStyle>,
+    clear_after_s: Option<i32>,
     #[serde(flatten)]
     legacy: LegacyOverlayConfig,
 }
@@ -533,6 +550,22 @@ mod overlay_config_tests {
         assert_eq!(config.style.stroke_width, 0);
         assert_eq!(config.style.background_opacity, 55);
         assert_eq!(config.style.padding, OverlayPadding::Normal);
+        assert_eq!(config.clear_after_s, 6);
+    }
+
+    #[test]
+    fn normalizes_overlay_clear_after_s() {
+        let off: OverlayConfig = serde_json::from_value(json!({ "clear_after_s": -5 })).unwrap();
+        assert_eq!(off.clear_after_s, 0);
+
+        let low: OverlayConfig = serde_json::from_value(json!({ "clear_after_s": 1 })).unwrap();
+        assert_eq!(low.clear_after_s, 2);
+
+        let high: OverlayConfig = serde_json::from_value(json!({ "clear_after_s": 99 })).unwrap();
+        assert_eq!(high.clear_after_s, 30);
+
+        let exact: OverlayConfig = serde_json::from_value(json!({ "clear_after_s": 12 })).unwrap();
+        assert_eq!(exact.clear_after_s, 12);
     }
 
     #[test]

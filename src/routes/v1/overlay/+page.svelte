@@ -25,17 +25,24 @@
     });
     let test = $state<OverlayTestState>(emptyTest());
     let segment: TranscriptSegment = $state({ id: "", index: 0, items: [] });
+    let last_segment_update_at = $state(0);
     let viewport = $state({ width: 1, height: 1 });
     let now = $state(Date.now());
     const testing = $derived(
         test !== null && test.config !== null && test.expires_at_ms > now,
     );
     const displayed = $derived(testing && test?.config ? test.config : config);
+    const caption_hidden = $derived(
+        config.clear_after_s > 0 &&
+            last_segment_update_at > 0 &&
+            now - last_segment_update_at >= config.clear_after_s * 1000,
+    );
     const transform = $derived(
         canvasViewportTransform(displayed.canvas, viewport),
     );
     const clear = () => {
         segment = { id: "", index: 0, items: [] };
+        last_segment_update_at = 0;
         test = emptyTest();
     };
 
@@ -60,10 +67,14 @@
             switch (response.kind) {
                 case "session_reset":
                     segment = { id: "", index: 0, items: [] };
+                    last_segment_update_at = 0;
                     break;
-                case "segment_update":
-                    segment = JSON.parse(response.data);
+                case "segment_update": {
+                    const next: TranscriptSegment = JSON.parse(response.data);
+                    segment = next;
+                    last_segment_update_at = next.items.length ? Date.now() : 0;
                     break;
+                }
                 case "app_state_update": {
                     const state: AppState = JSON.parse(response.data);
                     config = state.overlay_config;
@@ -124,11 +135,19 @@
                     started_at_ms={test.started_at_ms}
                 />
             {:else}
-                <TextOverlay
-                    style={displayed.style}
-                    max_width={displayed.layout.max_width}
-                    current_segment={segment}
-                />
+                <div
+                    data-caption-visibility={caption_hidden
+                        ? "hidden"
+                        : "visible"}
+                    class="transition-opacity duration-300 motion-reduce:transition-none"
+                    class:opacity-0={caption_hidden}
+                >
+                    <TextOverlay
+                        style={displayed.style}
+                        max_width={displayed.layout.max_width}
+                        current_segment={segment}
+                    />
+                </div>
             {/if}
         </div>
     </div>
