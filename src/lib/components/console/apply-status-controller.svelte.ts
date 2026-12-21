@@ -29,6 +29,8 @@ export interface ApplyStatusControllerOptions {
     now?: () => number;
 }
 
+type TimerKind = "spinner" | "working" | "saved";
+
 export class ApplyStatusController {
     phase = $state<ApplyStatusPhase>("idle");
     label = $state("");
@@ -45,16 +47,9 @@ export class ApplyStatusController {
     private lastSeenSequence = 0;
     private transitionId = 0;
     private busyShownAt: number | null = null;
-    private pendingBusy = false;
-    private latestDirty = false;
-    private latestDirtyLabel = "";
-    private latestWorkingLabel = "";
-    private latestAppliedLabel = "";
-    private latestErrorLabel = "";
-
-    private spinnerDelayTimer: ReturnType<typeof setTimeout> | undefined;
-    private workingBeatTimer: ReturnType<typeof setTimeout> | undefined;
-    private savedDismissTimer: ReturnType<typeof setTimeout> | undefined;
+    private latest: ApplyStatusInput | null = null;
+    private timer: ReturnType<typeof setTimeout> | undefined;
+    private timerKind: TimerKind | null = null;
 
     constructor(options: ApplyStatusControllerOptions = {}) {
         this.spinnerDelayMs =
@@ -70,12 +65,7 @@ export class ApplyStatusController {
 
     sync(input: ApplyStatusInput): void {
         if (this.disposed) return;
-
-        this.latestDirty = input.dirty;
-        this.latestDirtyLabel = input.dirtyLabel;
-        this.latestWorkingLabel = input.workingLabel;
-        this.latestAppliedLabel = input.appliedLabel;
-        this.latestErrorLabel = input.errorLabel;
+        this.latest = input;
 
         if (!this.initialized) {
             this.initialized = true;
@@ -86,13 +76,9 @@ export class ApplyStatusController {
                 this.label = input.errorLabel;
                 this.errorCycle = 1;
                 if (input.busy) this.armSpinnerDelay();
-                return;
-            }
-            if (input.busy) {
+            } else if (input.busy) {
                 this.armSpinnerDelay();
-                return;
-            }
-            if (input.dirty) {
+            } else if (input.dirty) {
                 this.phase = "dirty";
                 this.label = input.dirtyLabel;
             }
@@ -100,15 +86,13 @@ export class ApplyStatusController {
         }
 
         const hasNewSettlement = input.applySequence > this.lastSeenSequence;
-        if (hasNewSettlement) {
-            this.lastSeenSequence = input.applySequence;
-        }
+        if (hasNewSettlement) this.lastSeenSequence = input.applySequence;
 
         if (
             (hasNewSettlement && input.result === "error") ||
             (input.hasError && this.phase !== "error" && !input.busy)
         ) {
-            this.clearAllTimers();
+            this.clearTimer();
             this.busyShownAt = null;
             this.phase = "error";
             this.label = input.errorLabel;
@@ -119,161 +103,114 @@ export class ApplyStatusController {
 
         if (input.busy) {
             if (this.phase === "working") {
-                this.clearWorkingBeat();
+                if (this.timerKind === "working") this.clearTimer();
                 this.label = input.workingLabel;
                 return;
             }
-            if (this.phase === "applied") {
-                this.clearSavedDismiss();
+            if (this.phase === "applied" && this.timerKind === "saved") {
+                this.clearTimer();
             }
-            if (!this.pendingBusy) {
-                this.armSpinnerDelay();
-            }
+            if (this.timerKind !== "spinner") this.armSpinnerDelay();
             return;
         }
 
         if (hasNewSettlement && input.result === "applied") {
-            this.clearSpinnerDelay();
-            if (this.phase === "working") {
-                const remaining = this.remainingWorkingBeat();
-                if (remaining === 0) {
-                    this.enterApplied();
-                } else {
-                    this.scheduleWorkingBeat(remaining, () =>
+            if (this.timerKind === "spinner") this.clearTimer();
+            if (this.phase === "working" && this.busyShownAt !== null) {
+                const remaining = remainingBeatMs(
+                    this.busyShownAt,
+                    this.workingBeatMs,
+                    this.now(),
+                );
+                if (remaining > 0) {
+                    this.schedule("working", remaining, () =>
                         this.enterApplied(),
                     );
+                    return;
                 }
-            } else {
-                this.enterApplied();
             }
+            this.enterApplied();
             return;
         }
 
-        this.clearSpinnerDelay();
-
-        if (this.workingBeatTimer) {
-            return;
-        }
+        if (this.timerKind === "spinner") this.clearTimer();
+        if (this.timerKind === "working") return;
 
         if (input.hasError) {
             this.phase = "error";
             this.label = input.errorLabel;
-            return;
-        }
-
-        if (input.dirty) {
-            this.clearAllTimers();
+        } else if (input.dirty) {
+            this.clearTimer();
             this.busyShownAt = null;
             this.phase = "dirty";
             this.label = input.dirtyLabel;
-            return;
-        }
-
-        if (this.phase === "applied") {
+        } else if (this.phase === "applied") {
             this.label = input.appliedLabel;
-            if (!this.savedDismissTimer) {
-                this.scheduleSavedDismiss();
-            }
-            return;
+            if (this.timerKind !== "saved") this.scheduleSavedDismiss();
+        } else {
+            this.clearTimer();
+            this.busyShownAt = null;
+            this.phase = "idle";
+            this.label = "";
         }
-
-        this.clearAllTimers();
-        this.busyShownAt = null;
-        this.phase = "idle";
-        this.label = "";
     }
 
     dispose(): void {
         this.disposed = true;
-        this.clearAllTimers();
-    }
-
-    private remainingWorkingBeat(): number {
-        if (this.busyShownAt === null) return 0;
-        return remainingBeatMs(
-            this.busyShownAt,
-            this.workingBeatMs,
-            this.now(),
-        );
+        this.clearTimer();
     }
 
     private enterApplied(): void {
-        this.clearAllTimers();
+        this.clearTimer();
         this.busyShownAt = null;
         this.phase = "applied";
-        this.label = this.latestAppliedLabel;
+        this.label = this.latest?.appliedLabel ?? "";
         this.confirmCycle += 1;
         this.scheduleSavedDismiss();
     }
 
     private armSpinnerDelay(): void {
-        this.clearSpinnerDelay();
-        this.pendingBusy = true;
-        const id = ++this.transitionId;
-        this.spinnerDelayTimer = setTimeout(() => {
-            if (this.disposed || id !== this.transitionId) return;
-            this.spinnerDelayTimer = undefined;
-            this.pendingBusy = false;
-            this.clearSavedDismiss();
-            this.clearWorkingBeat();
+        this.schedule("spinner", this.spinnerDelayMs, () => {
             this.busyShownAt = this.now();
             this.phase = "working";
-            this.label = this.latestWorkingLabel;
-        }, this.spinnerDelayMs);
-    }
-
-    private scheduleWorkingBeat(delayMs: number, onComplete: () => void): void {
-        this.clearWorkingBeat();
-        const id = ++this.transitionId;
-        this.workingBeatTimer = setTimeout(() => {
-            if (this.disposed || id !== this.transitionId) return;
-            this.workingBeatTimer = undefined;
-            onComplete();
-        }, delayMs);
+            this.label = this.latest?.workingLabel ?? "";
+        });
     }
 
     private scheduleSavedDismiss(): void {
-        this.clearSavedDismiss();
-        const id = ++this.transitionId;
-        this.savedDismissTimer = setTimeout(() => {
-            if (this.disposed || id !== this.transitionId) return;
-            this.savedDismissTimer = undefined;
-            if (this.latestDirty) {
+        this.schedule("saved", this.savedDwellMs, () => {
+            if (this.latest?.dirty) {
                 this.phase = "dirty";
-                this.label = this.latestDirtyLabel;
+                this.label = this.latest.dirtyLabel;
             } else {
                 this.phase = "idle";
                 this.label = "";
             }
-        }, this.savedDwellMs);
+        });
     }
 
-    private clearSpinnerDelay(): void {
-        if (this.spinnerDelayTimer !== undefined) {
-            clearTimeout(this.spinnerDelayTimer);
-            this.spinnerDelayTimer = undefined;
-        }
-        this.pendingBusy = false;
+    private schedule(
+        kind: TimerKind,
+        delayMs: number,
+        onFire: () => void,
+    ): void {
+        this.clearTimer();
+        this.timerKind = kind;
+        const id = this.transitionId;
+        this.timer = setTimeout(() => {
+            if (this.disposed || id !== this.transitionId) return;
+            this.timer = undefined;
+            this.timerKind = null;
+            onFire();
+        }, delayMs);
     }
 
-    private clearWorkingBeat(): void {
-        if (this.workingBeatTimer !== undefined) {
-            clearTimeout(this.workingBeatTimer);
-            this.workingBeatTimer = undefined;
-        }
-    }
-
-    private clearSavedDismiss(): void {
-        if (this.savedDismissTimer !== undefined) {
-            clearTimeout(this.savedDismissTimer);
-            this.savedDismissTimer = undefined;
-        }
-    }
-
-    private clearAllTimers(): void {
+    private clearTimer(): void {
         this.transitionId += 1;
-        this.clearSpinnerDelay();
-        this.clearWorkingBeat();
-        this.clearSavedDismiss();
+        if (this.timer !== undefined) {
+            clearTimeout(this.timer);
+            this.timer = undefined;
+        }
+        this.timerKind = null;
     }
 }

@@ -169,9 +169,8 @@ Each pytest case records a fresh artifact directory in its JUnit properties;
 logs, accessibility snapshots, and measurement JSON live there. Successful runs
 retain no screenshots. WebKit motion reruns accept `--motion-repetitions`,
 `--motion-width`, `--motion-height`, `--motion-font`, `--motion-locale`, and
-`--motion-reduced`; native motion keeps the authored 1300×900/default font
-matrix and also accepts `--motion-locale`. `--probe-root`, `--probe-port`, `--probe-timeout`, and
-`--preview-source` make worktree and preview probes explicit. A foreign server or
+`--motion-reduced`. `--probe-root`, `--probe-port`, and `--probe-timeout` make
+worktree probes explicit. A foreign server or
 incomplete startup cannot produce a passing result.
 For another native worktree, also supply its built `--native-binary`; native
 servers use that worktree's configured Tauri development URL.
@@ -228,12 +227,9 @@ to them. Diagnostics remain explicit:
 ```sh
 bash scripts/diagnostics/linux-startup.sh --dev
 bash scripts/diagnostics/packaging.sh --arch
-.venv-native/bin/python scripts/diagnostics/reduced-motion.py
 node scripts/diagnostics/motion-report.mjs /path/to/case-artifacts --summary
 ```
 
-The reduced-motion diagnostic retains the served PreviewFrame override experiment
-and runs the WebKit overlay cases through pytest. It does not edit tracked sources.
 The packaging diagnostic builds both Arch variants and checks lockfile invariance;
 it requires the documented container toolchain. These operations are outside the
 portable aggregate.

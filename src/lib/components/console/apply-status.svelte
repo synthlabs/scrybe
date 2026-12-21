@@ -46,12 +46,32 @@
 
     let displayedPhase = $state<Exclude<ApplyStatusPhase, "idle">>("applied");
     let displayedLabel = $state("");
-    let politeAnnouncement = $state("");
-    let errorAnnouncement = $state("");
-    let lastPoliteAnnouncement = "";
-    let lastErrorAnnouncement = "";
+    let announcements = $state({ polite: "", error: "" });
+    let lastAnnouncement = { polite: "", error: "" };
     let disposed = false;
     let announceToken = 0;
+
+    function announce(
+        channel: "polite" | "error",
+        label: string,
+        retrigger: boolean,
+    ) {
+        const other = channel === "error" ? "polite" : "error";
+        announcements[other] = "";
+        lastAnnouncement[other] = "";
+        const token = ++announceToken;
+        if (retrigger && lastAnnouncement[channel] === label) {
+            announcements[channel] = "";
+            queueMicrotask(() => {
+                if (disposed || token !== announceToken) return;
+                announcements[channel] = label;
+                lastAnnouncement[channel] = label;
+            });
+        } else {
+            announcements[channel] = label;
+            lastAnnouncement[channel] = label;
+        }
+    }
 
     $effect(() => {
         const snapshot = {
@@ -69,59 +89,18 @@
     });
 
     $effect(() => {
-        const phase = controller.phase;
-        const label = controller.label;
-        const confirmCycle = controller.confirmCycle;
-        const errorCycle = controller.errorCycle;
-
+        const { phase, label, confirmCycle, errorCycle } = controller;
         if (phase === "idle") {
-            politeAnnouncement = "";
-            errorAnnouncement = "";
-            lastPoliteAnnouncement = "";
-            lastErrorAnnouncement = "";
+            announcements = { polite: "", error: "" };
+            lastAnnouncement = { polite: "", error: "" };
             return;
         }
-
         displayedPhase = phase;
         displayedLabel = label;
-
         if (phase === "error") {
-            politeAnnouncement = "";
-            lastPoliteAnnouncement = "";
-            const token = ++announceToken;
-            if (errorCycle > 1 && lastErrorAnnouncement === label) {
-                errorAnnouncement = "";
-                queueMicrotask(() => {
-                    if (!disposed && token === announceToken) {
-                        errorAnnouncement = label;
-                        lastErrorAnnouncement = label;
-                    }
-                });
-            } else {
-                errorAnnouncement = label;
-                lastErrorAnnouncement = label;
-            }
-            return;
-        }
-
-        errorAnnouncement = "";
-        lastErrorAnnouncement = "";
-        const token = ++announceToken;
-        if (
-            phase === "applied" &&
-            confirmCycle > 1 &&
-            lastPoliteAnnouncement === label
-        ) {
-            politeAnnouncement = "";
-            queueMicrotask(() => {
-                if (!disposed && token === announceToken) {
-                    politeAnnouncement = label;
-                    lastPoliteAnnouncement = label;
-                }
-            });
+            announce("error", label, errorCycle > 1);
         } else {
-            politeAnnouncement = label;
-            lastPoliteAnnouncement = label;
+            announce("polite", label, phase === "applied" && confirmCycle > 1);
         }
     });
 
@@ -188,10 +167,10 @@
     </div>
 </MorphSlot>
 <span class="sr-only" role="status" aria-live="polite" aria-atomic="true">
-    {politeAnnouncement}
+    {announcements.polite}
 </span>
 <span class="sr-only" role="alert" aria-live="assertive" aria-atomic="true">
-    {errorAnnouncement}
+    {announcements.error}
 </span>
 
 <style>

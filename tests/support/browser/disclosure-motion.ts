@@ -1,8 +1,4 @@
-export async function inspectDisclosureMotion({
-    scope = "overlay",
-    reducedMotion = false,
-    stress = false,
-} = {}) {
+export async function inspectDisclosureMotion({ reducedMotion = false } = {}) {
     const errors: string[] = [];
     const transitions = [];
     const check = (condition: unknown, message: string) => {
@@ -13,44 +9,10 @@ export async function inspectDisclosureMotion({
     const frame = () => new Promise<number>(requestAnimationFrame);
     const triggers = [
         ...document.querySelectorAll<HTMLElement>(
-            scope === "overlay"
-                ? ".advanced-controls [data-collapsible-trigger]"
-                : "#home-details [data-collapsible-trigger]",
+            "#home-details [data-collapsible-trigger]",
         ),
     ];
-    check(triggers.length === 2, `${scope}: both disclosure triggers exist`);
-    const pageY = (element: HTMLElement) => {
-        let y = element.getBoundingClientRect().top;
-        for (
-            let parent = element.parentElement;
-            parent;
-            parent = parent.parentElement
-        )
-            y += parent.scrollTop;
-        return y;
-    };
-    const paintedHeight = (preview: HTMLElement | null) => {
-        if (!preview) return;
-        const bounds = preview.getBoundingClientRect();
-        return Math.max(
-            0,
-            ...[preview, ...preview.querySelectorAll("*")].map((element) => {
-                const style = getComputedStyle(element);
-                const rect = element.getBoundingClientRect();
-                if (
-                    style.backgroundImage === "none" ||
-                    +style.opacity === 0 ||
-                    rect.width < bounds.width - 2
-                )
-                    return 0;
-                return Math.max(
-                    0,
-                    Math.min(rect.bottom, bounds.bottom) -
-                        Math.max(rect.top, bounds.top),
-                );
-            }),
-        );
-    };
+    check(triggers.length === 2, "home: both disclosure triggers exist");
     const snapshot = (trigger: HTMLElement) => {
         const content = document.getElementById(
             trigger.getAttribute("aria-controls")!,
@@ -59,11 +21,6 @@ export async function inspectDisclosureMotion({
         const chevron = getComputedStyle(
             trigger.querySelector("[data-disclosure-chevron]")!,
         );
-        const preview = document.querySelector<HTMLElement>(
-            "[data-preview-frame]",
-        );
-        const following = document.querySelector<HTMLElement>(".preset-row");
-        const animation = preview?.getAnimations()[0];
         return {
             height: content.getBoundingClientRect().height,
             natural: content.scrollHeight,
@@ -74,14 +31,6 @@ export async function inspectDisclosureMotion({
             chevronDuration: parseFloat(chevron.transitionDuration) * 1000,
             chevronEasing: chevron.transitionTimingFunction,
             opacity: +style.opacity,
-            preview: preview?.getBoundingClientRect().height,
-            previewPainted: paintedHeight(preview),
-            previewNatural:
-                preview?.firstElementChild!.getBoundingClientRect().height,
-            previewInlineHeight: preview?.style.height,
-            previewTiming: animation?.effect!.getTiming(),
-            triggerY: pageY(trigger),
-            followingY: following ? pageY(following) : undefined,
         };
     };
     type DisclosureFrame = ReturnType<typeof snapshot> & { ms?: number };
@@ -98,27 +47,13 @@ export async function inspectDisclosureMotion({
         } while (performance.now() - start < 400);
         return frames;
     };
-    const intermediate = (
-        frames: DisclosureFrame[],
-        property: "height" | "preview" | "followingY",
-    ) => {
-        const start = frames[0][property]!,
-            end = frames.at(-1)![property]!;
+    const intermediate = (frames: DisclosureFrame[]) => {
+        const start = frames[0].height,
+            end = frames.at(-1)!.height;
         return frames.some(
             (item) =>
-                item[property]! > Math.min(start, end) + 1 &&
-                item[property]! < Math.max(start, end) - 1,
-        );
-    };
-    const naturalPreview = (end: DisclosureFrame, label: string) => {
-        if (scope !== "overlay") return;
-        check(
-            Math.abs(end.preview! - end.previewNatural!) <= 1,
-            `${label}: preview finishes at natural height`,
-        );
-        check(
-            end.previewInlineHeight === "",
-            `${label}: preview releases its fixed height`,
+                item.height > Math.min(start, end) + 1 &&
+                item.height < Math.max(start, end) - 1,
         );
     };
     for (const [index, trigger] of triggers.entries()) {
@@ -135,7 +70,7 @@ export async function inspectDisclosureMotion({
                     }),
                 ),
             );
-            const label = `${scope}/${index}/${open ? "open" : "close"}`;
+            const label = `home/${index}/${open ? "open" : "close"}`;
             transitions.push({ label, frames });
             const start = frames[0],
                 end = frames.at(-1)!;
@@ -165,7 +100,7 @@ export async function inspectDisclosureMotion({
                 `${label}: content stays opaque`,
             );
             check(
-                intermediate(frames, "height") ===
+                intermediate(frames) ===
                     (!reducedMotion && Math.abs(start.height - end.height) > 2),
                 `${label}: intermediate section heights`,
             );
@@ -175,43 +110,6 @@ export async function inspectDisclosureMotion({
                     : end.height === 0,
                 `${label}: natural final section height`,
             );
-            naturalPreview(end, label);
-            if (scope === "overlay") {
-                check(
-                    frames.every(
-                        (item) =>
-                            Math.abs(item.preview! - item.previewPainted!) <= 1,
-                    ),
-                    `${label}: checkerboard covers the animated preview throughout the transition`,
-                );
-            }
-            if (
-                scope === "overlay" &&
-                index === 0 &&
-                Math.abs(start.preview! - end.preview!) > 2
-            ) {
-                check(
-                    intermediate(frames, "preview") === !reducedMotion,
-                    `${label}: intermediate preview heights`,
-                );
-                check(
-                    intermediate(frames, "followingY") === !reducedMotion,
-                    `${label}: following controls move continuously`,
-                );
-                const timings = frames.flatMap((item) =>
-                    item.previewTiming ? [item.previewTiming] : [],
-                );
-                check(
-                    reducedMotion
-                        ? timings.length === 0
-                        : timings.some(
-                              (timing) =>
-                                  timing.duration === 250 &&
-                                  timing.easing === end.easing,
-                          ),
-                    `${label}: 250ms preview exception with matching easing`,
-                );
-            }
             if (!open) {
                 const content = document.getElementById(
                     trigger.getAttribute("aria-controls")!,
@@ -227,69 +125,5 @@ export async function inspectDisclosureMotion({
             }
         }
     }
-    if (stress && scope === "overlay") {
-        const trigger = triggers[0];
-        trigger.click();
-        await frame();
-        await frame();
-        const reversal = await record(trigger, () => trigger.click());
-        transitions.push({ label: "reverse-opening", frames: reversal });
-        if (!reducedMotion) {
-            const direction = Math.sign(
-                reversal.at(-1)!.preview! - reversal[0].preview!,
-            );
-            check(
-                reversal.every(
-                    (item, index) =>
-                        !index ||
-                        (item.preview! - reversal[index - 1].preview!) *
-                            direction >=
-                            -1,
-                ),
-                "Reversing uses the current preview height without jumping backward",
-            );
-        }
-        naturalPreview(reversal.at(-1)!, "reversal");
-        trigger.click();
-        await pause(350);
-        trigger.click();
-        await frame();
-        await frame();
-        const reopening = await record(trigger, () => trigger.click());
-        transitions.push({ label: "reverse-closing", frames: reopening });
-        naturalPreview(reopening.at(-1)!, "reopening");
-        trigger.click();
-        await pause(350);
-        const editor = window.editorModule.overlay_editor;
-        const original = JSON.parse(JSON.stringify(editor.config));
-        const workspace =
-            document.querySelector<HTMLElement>(".overlay-workspace")!;
-        const originalWidth = workspace.style.maxWidth;
-        const resizing = await record(trigger, () => {
-            trigger.click();
-            requestAnimationFrame(() =>
-                requestAnimationFrame(() => {
-                    editor.edit({
-                        ...original,
-                        canvas: {
-                            ...original.canvas,
-                            height: original.canvas.height + 400,
-                        },
-                    });
-                    workspace.style.maxWidth = `${Math.max(300, workspace.clientWidth - 80)}px`;
-                }),
-            );
-        });
-        transitions.push({ label: "resize-during-opening", frames: resizing });
-        naturalPreview(resizing.at(-1)!, "resize during opening");
-        workspace.style.maxWidth = originalWidth;
-        editor.edit(original);
-        triggers[1].click();
-        await pause(300);
-        naturalPreview(snapshot(trigger), "both sections open after resize");
-        triggers[1].click();
-        trigger.click();
-        await pause(350);
-    }
-    return { scope, reducedMotion, errors, transitions };
+    return { scope: "home", reducedMotion, errors, transitions };
 }

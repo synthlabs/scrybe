@@ -33,17 +33,6 @@ const server = await createServer({
         {
             name: "scrybe-test-probe",
             enforce: "pre",
-            load(id) {
-                if (
-                    config.previewSource &&
-                    id ===
-                        join(
-                            config.root,
-                            "src/lib/components/overlay/preview-frame.svelte",
-                        )
-                )
-                    return readFileSync(config.previewSource, "utf8");
-            },
             configureServer(server) {
                 server.middlewares.use((request, response, next) => {
                     const url = new URL(request.url, "http://127.0.0.1");

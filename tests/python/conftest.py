@@ -18,7 +18,6 @@ def pytest_addoption(parser):
     group.addoption("--probe-root", type=Path, default=ROOT)
     group.addoption("--probe-port", type=int, default=0)
     group.addoption("--probe-timeout", type=float, default=60)
-    group.addoption("--preview-source", type=Path)
     group.addoption("--motion-repetitions", type=int, default=1)
     group.addoption("--motion-width", type=int, default=1300)
     group.addoption("--motion-height", type=int, default=900)
@@ -53,8 +52,7 @@ def probe_server(request, artifacts):
     config = request.config
     with ProbeServer(artifacts, root=config.getoption("--probe-root"),
                      port=config.getoption("--probe-port"),
-                     timeout=config.getoption("--probe-timeout"),
-                     preview_source=config.getoption("--preview-source")) as server:
+                     timeout=config.getoption("--probe-timeout")) as server:
         yield server
 
 @pytest.fixture

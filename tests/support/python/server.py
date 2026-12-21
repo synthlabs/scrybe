@@ -1,6 +1,5 @@
 """A Vite process whose identity belongs to this test."""
 import json
-from pathlib import Path
 import time
 import subprocess
 import urllib.request
@@ -9,20 +8,18 @@ from .processes import ROOT, ProcessOwner, read_line, save
 
 class ProbeServer(ProcessOwner):
     def __init__(self, artifacts, root=ROOT, port=0, timeout=60, bootstrap=None,
-                 locale="en", case_count=1, preview_source=None):
+                 locale="en", case_count=1):
         super().__init__(artifacts, root=root)
         self.port = port
         self.timeout = timeout
         for required in ["vite.config.js", "node_modules/vite/dist/node/index.js", "utils/js/hooks/is-mobile.svelte.ts"]:
             if not (self.root / required).is_file():
                 raise RuntimeError(f"Missing {self.root / required}; prepare this worktree before running tests")
-        if preview_source and not Path(preview_source).is_file():
-            raise RuntimeError(f"Missing PreviewFrame override: {preview_source}")
         self.identity = {"token": uuid.uuid4().hex, "root": str(self.root.resolve()), "port": port,
                          "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.root, text=True).strip()}
         self.config = {"root": str(self.root.resolve()), "artifacts": str(self.artifacts.resolve()),
                        "identity": self.identity, "bootstrap": bootstrap.replace("PROBE_TOKEN", self.identity["token"]) if bootstrap else None, "locale": locale,
-                       "caseCount": case_count, "previewSource": str(preview_source) if preview_source else None}
+                       "caseCount": case_count}
         self.completed = 0
 
     @property

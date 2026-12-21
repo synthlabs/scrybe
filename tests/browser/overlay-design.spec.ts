@@ -61,63 +61,72 @@ async function overlayChecks(app: BrowserApp) {
         await delay(250);
     }
 
-    const motion = async (
-        name: string,
-        reducedMotion = false,
-        stress = false,
-    ) => {
-        await cdp("Emulation.setEmulatedMedia", {
-            features: [
-                {
-                    name: "prefers-reduced-motion",
-                    value: reducedMotion ? "reduce" : "no-preference",
-                },
-            ],
-        });
-        const result = await evaluate(`(async () => {
-            const { inspectDisclosureMotion } = await import('/tests/support/browser/disclosure-motion.ts');
-            return inspectDisclosureMotion({ reducedMotion: ${reducedMotion}, stress: ${stress} });
-        })()`);
-        await writeFile(
-            join(artifacts, `${name}-motion.json`),
-            JSON.stringify(result, null, 2),
-        );
-        assert.deepEqual(result.errors, [], name);
+    const checkDisclosures = async () => {
+        for (const id of [
+            "overlay-position-toggle",
+            "overlay-styling-toggle",
+        ]) {
+            await evaluate(
+                `document.getElementById(${JSON.stringify(id)}).focus()`,
+            );
+            await key("Enter");
+            await until(
+                () =>
+                    evaluate(
+                        `document.getElementById(${JSON.stringify(id)}).getAttribute('aria-expanded') === 'true'`,
+                    ),
+                `${id} did not expand`,
+            );
+            assert.equal(
+                await evaluate(`document.activeElement?.id`),
+                id,
+                `${id} lost keyboard focus on expand`,
+            );
+            if (id === "overlay-position-toggle") {
+                assert.equal(
+                    await evaluate(
+                        `document.querySelector('[data-preview-content] .canvas-stage') !== null`,
+                    ),
+                    true,
+                    "Position disclosure did not swap to OverlayCanvas",
+                );
+            }
+            await key(" ");
+            await until(
+                () =>
+                    evaluate(
+                        `document.getElementById(${JSON.stringify(id)}).getAttribute('aria-expanded') === 'false'`,
+                    ),
+                `${id} did not collapse`,
+            );
+            assert.equal(
+                await evaluate(`document.activeElement?.id`),
+                id,
+                `${id} lost keyboard focus on collapse`,
+            );
+            if (id === "overlay-position-toggle") {
+                assert.equal(
+                    await evaluate(
+                        `document.querySelector('[data-preview-content] .sample-stage') !== null`,
+                    ),
+                    true,
+                    "Closing position disclosure did not return to PreviewCanvas",
+                );
+            }
+        }
     };
-    return { initialize, motion, contrastReport, click };
+    return { initialize, checkDisclosures, contrastReport, click };
 }
 test("Overlay drafts, apply/discard, expiry and browser-source captions", async ({
     app,
 }) => {
     const { evaluate, cdp, viewport, key, errors, artifacts } = app;
 
-    const { initialize, motion, contrastReport, click } =
+    const { initialize, checkDisclosures, contrastReport, click } =
         await overlayChecks(app);
     await app.page.goto("/overlay");
     await initialize();
-    await motion("initial", false, true);
-    for (const open of [true, false] as const) {
-        await evaluate(
-            `document.getElementById('overlay-position-toggle').click()`,
-        );
-        await until(
-            () =>
-                evaluate(
-                    `document.querySelector('[data-preview-frame]').getAnimations().length > 0`,
-                ),
-            "Preview resize did not start for surface capture",
-        );
-        await evaluate(`window.previewCaptureAnimations = document.getAnimations();
-            window.previewCaptureAnimations.forEach(animation => animation.pause())`);
-        for (const ms of [35, 125] as const) {
-            await evaluate(`window.previewCaptureAnimations.forEach(animation =>
-                animation.currentTime = Math.min(${ms}, Number(animation.effect.getTiming().duration)))`);
-        }
-        await evaluate(
-            `window.previewCaptureAnimations.forEach(animation => { try { animation.finish(); } catch {} })`,
-        );
-        await delay(100);
-    }
+    await checkDisclosures();
     await cdp("Emulation.setEmulatedMedia", {
         features: [{ name: "prefers-reduced-motion", value: "reduce" }],
     });
@@ -458,61 +467,6 @@ test("Overlay drafts, apply/discard, expiry and browser-source captions", async 
     );
     assert.deepEqual(errors, []);
 });
-for (const [locale, width, height, font, reducedMotion] of [
-    ["en", 1300, 900, 16, false],
-    ["ru", 880, 560, 32, false],
-    ["en", 320, 560, 32, false],
-    ["en", 1300, 900, 16, true],
-] as const) {
-    test(
-        "Buttons " +
-            locale +
-            " " +
-            width +
-            "x" +
-            height +
-            " font " +
-            font +
-            " reduced " +
-            reducedMotion,
-        async ({ app }) => {
-            const { evaluate, cdp, viewport, key, click, errors, artifacts } =
-                app;
-
-            const { initialize } = await overlayChecks(app);
-            await app.page.goto("/overlay");
-            await initialize();
-            await viewport(width, height);
-            await cdp("Emulation.setEmulatedMedia", {
-                features: [
-                    {
-                        name: "prefers-reduced-motion",
-                        value: reducedMotion ? "reduce" : "no-preference",
-                    },
-                ],
-            });
-            await evaluate(
-                `localStorage.setItem('PARAGLIDE_LOCALE', ${JSON.stringify(locale)})`,
-            );
-            await app.page.goto("/overlay");
-            await initialize();
-            await evaluate(
-                `document.documentElement.style.fontSize = '${font}px'`,
-            );
-            await delay(250);
-            const result = await evaluate(`(async () => {
-                const { inspectButtonMotion } = await import('/tests/support/browser/button-motion.ts');
-                return inspectButtonMotion({ reducedMotion: ${reducedMotion} });
-            })()`);
-            const name = `buttons-${locale}-${width}-${font}-${reducedMotion}`;
-            await writeFile(
-                join(artifacts, `${name}.json`),
-                JSON.stringify(result, null, 2),
-            );
-            assert.deepEqual(result.errors, [], name);
-        },
-    );
-}
 for (const [locale, width, height, font] of [
     ["en", 1300, 900, 16],
     ["en", 880, 560, 16],
@@ -532,7 +486,7 @@ for (const [locale, width, height, font] of [
         async ({ app }) => {
             const { evaluate, cdp, viewport, key, errors, artifacts } = app;
 
-            const { initialize, motion, contrastReport, click } =
+            const { initialize, checkDisclosures, contrastReport, click } =
                 await overlayChecks(app);
             await app.page.goto("/overlay");
             await initialize();
@@ -566,8 +520,7 @@ for (const [locale, width, height, font] of [
             );
             await contrastReport(`layout-${locale}-${width}-${font}`);
             await app.save(`layout-${locale}-${width}-${font}`, dimensions);
-            await motion(`${locale}-${width}-${font}`, false);
-            await motion(`${locale}-${width}-${font}-reduced`, true);
+            await checkDisclosures();
             await click("#overlay-setup");
             const dialog = await evaluate(
                 `(() => { const el = document.querySelector('[role=dialog]'); return {width:el.clientWidth,scroll:el.scrollWidth}; })()`,

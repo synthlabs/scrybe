@@ -1,5 +1,4 @@
 <script lang="ts">
-    import { onMount } from "svelte";
     import {
         overlay_editor,
         overlay_test,
@@ -8,8 +7,11 @@
     import { MorphSlot } from "$utils/motion";
     import { showActionError } from "$lib/home-errors";
     import { m as msgs } from "$lib/paraglide/messages";
+
     let now = $state(Date.now());
-    onMount(() => {
+    $effect(() => {
+        if (overlay_test.obj.config === null) return;
+        now = Date.now();
         const timer = setInterval(() => (now = Date.now()), 250);
         return () => clearInterval(timer);
     });
