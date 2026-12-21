@@ -55,7 +55,7 @@ test("the app toaster and shared updater resolve the root Sonner instance", asyn
         for (const importer of [toaster, updater]) {
             const id = await resolveId(client, "svelte-sonner", importer);
             assert.ok(id, `Could not resolve svelte-sonner from ${importer}`);
-            assert.equal(realpathSync(id), realpathSync(sonner));
+            assert.equal(realpathSync.native(id), realpathSync.native(sonner));
         }
     } finally {
         rmSync(root, { recursive: true, force: true });
