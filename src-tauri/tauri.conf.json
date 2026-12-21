@@ -22,18 +22,18 @@
             "icons/icon.icns",
             "icons/icon.ico"
         ],
-        "targets": ["deb", "rpm", "nsis", "app", "dmg"],
-        "windows": {
-            "nsis": {
-                "languages": ["English", "Russian"]
-            }
-        },
         "linux": {
             "deb": {
                 "depends": ["libpulse0"]
             },
             "rpm": {
                 "depends": ["pulseaudio-libs"]
+            }
+        },
+        "targets": ["deb", "rpm", "nsis", "app", "dmg"],
+        "windows": {
+            "nsis": {
+                "languages": ["English", "Russian"]
             }
         }
     },
@@ -47,5 +47,5 @@
         }
     },
     "productName": "Scrybe",
-    "version": "0.2.16"
+    "version": "0.2.17"
 }
