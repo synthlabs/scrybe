@@ -21,14 +21,14 @@
 
 <section
     class={cn(
-        "bg-card/30 flex min-w-0 flex-col overflow-hidden rounded-md border border-border/60",
+        "bg-card/30 border-border/60 flex min-w-0 flex-col overflow-hidden rounded-md border",
         className,
     )}
 >
-    <header class="flex items-center gap-2 border-b border-border/50 px-4 py-3">
+    <header class="border-border/50 flex items-center gap-2 border-b px-4 py-3">
         <Icon class="text-scrybe/75 size-4" />
         <span
-            class="text-muted-foreground text-xs font-semibold uppercase tracking-[0.05em]"
+            class="text-muted-foreground text-xs font-semibold tracking-[0.05em] uppercase"
         >
             {label}
         </span>

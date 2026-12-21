@@ -6,11 +6,7 @@ import {
 } from "$utils/motion";
 
 export type ApplyStatusPhase =
-    | "idle"
-    | "dirty"
-    | "working"
-    | "applied"
-    | "error";
+    "idle" | "dirty" | "working" | "applied" | "error";
 
 export type ApplyStatusResult = "idle" | "applied" | "error";
 

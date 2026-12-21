@@ -101,8 +101,9 @@
                             <item.icon />
                             <span
                                 class="nav-label block shrink-0 wrap-break-word whitespace-normal opacity-100 transition-opacity duration-(--scrybe-duration-standard) ease-linear group-data-[collapsible=icon]:opacity-0"
-                                >{item.title}</span
                             >
+                                {item.title}
+                            </span>
                         </a>
                     {/snippet}
                 </Sidebar.MenuButton>

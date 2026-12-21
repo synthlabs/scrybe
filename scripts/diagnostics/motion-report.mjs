@@ -4,8 +4,7 @@ import path from "node:path";
 
 const dir = process.argv[2];
 const summary = process.argv.includes("--summary");
-if (!dir)
-    throw new Error("Usage: motion-report.mjs ARTIFACTS [--summary]");
+if (!dir) throw new Error("Usage: motion-report.mjs ARTIFACTS [--summary]");
 const files = fs
     .readdirSync(dir)
     .filter(

@@ -25,9 +25,9 @@ export default defineConfig(async () => ({
             adapter: adapter(),
             preprocess: vitePreprocess(),
             alias: {
-                "$lib": "./src/lib",
+                $lib: "./src/lib",
                 "$lib/*": "./src/lib/*",
-                "$utils": "./utils/js",
+                $utils: "./utils/js",
                 "$utils/*": "./utils/js/*",
                 $internal: internalEntry,
                 "$internal/*": internalDirectory + "/*",
@@ -48,10 +48,10 @@ export default defineConfig(async () => ({
         host: host || false,
         hmr: host
             ? {
-                protocol: "ws",
-                host,
-                port: 1421,
-            }
+                  protocol: "ws",
+                  host,
+                  port: 1421,
+              }
             : undefined,
         watch: {
             // 3. tell vite to ignore watching `src-tauri`

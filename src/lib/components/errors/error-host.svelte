@@ -80,9 +80,9 @@
                 >
                     {#snippet header()}
                         <Sheet.Title>{copy.title}</Sheet.Title>
-                        <Sheet.Description class="mt-2 leading-5"
-                            >{copy.description}</Sheet.Description
-                        >
+                        <Sheet.Description class="mt-2 leading-5">
+                            {copy.description}
+                        </Sheet.Description>
                     {/snippet}
                     {#snippet action(props)}
                         <Button
@@ -93,8 +93,9 @@
                             disabled={props.disabled}
                             onclick={props.onclick}
                             data-inbound-action={props.kind}
-                            >{props.label}</Button
                         >
+                            {props.label}
+                        </Button>
                     {/snippet}
                     {#snippet includeToggle(props)}
                         <div
@@ -109,8 +110,10 @@
                             <div class="grid min-w-0 gap-1">
                                 <label
                                     class="cursor-pointer text-sm font-medium"
-                                    for={props.id}>{props.title}</label
+                                    for={props.id}
                                 >
+                                    {props.title}
+                                </label>
                                 <p
                                     id={`${props.id}-description`}
                                     class="text-muted-foreground text-sm leading-5"

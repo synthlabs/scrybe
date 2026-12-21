@@ -58,9 +58,9 @@
                     : "conic-gradient(#ed7777,#e9b163,#47d175,#af6dc7,#ed7777)"}
             ></span>
             {#if custom}<Check class="swatch-check" size={14} />{/if}
-            <Tooltip.Provider delayDuration={200}
-                ><Tooltip.Root
-                    ><Tooltip.Trigger>
+            <Tooltip.Provider delayDuration={200}>
+                <Tooltip.Root>
+                    <Tooltip.Trigger>
                         {#snippet child({ props })}<input
                                 {...props}
                                 type="color"
@@ -70,11 +70,11 @@
                                 oninput={(event) =>
                                     onChange(event.currentTarget.value)}
                             />{/snippet}
-                    </Tooltip.Trigger><Tooltip.Content
-                        >{customLabel}</Tooltip.Content
-                    ></Tooltip.Root
-                ></Tooltip.Provider
-            >
+                    </Tooltip.Trigger><Tooltip.Content>
+                        {customLabel}
+                    </Tooltip.Content>
+                </Tooltip.Root>
+            </Tooltip.Provider>
         </label>
     {/if}
 </div>

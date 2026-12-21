@@ -45,7 +45,9 @@
             size="sm"
             tabindex={active ? 0 : -1}
             disabled={!active}
-            onclick={stop}>{msgs.overlay_stop_test()}</Button
+            onclick={stop}
         >
+            {msgs.overlay_stop_test()}
+        </Button>
     </div>
 </MorphSlot>

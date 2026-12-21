@@ -56,19 +56,23 @@
         {#if notification.action}<Button
                 variant="outline"
                 size="sm"
-                onclick={recover}>{resolve(notification.action.label)}</Button
-            >{/if}
+                onclick={recover}
+            >
+                {resolve(notification.action.label)}
+            </Button>{/if}
         <Button
             variant="ghost"
             size="sm"
             onclick={() => errors.dismiss(notification.id)}
-            >{msgs.inbound_dismiss()}</Button
         >
+            {msgs.inbound_dismiss()}
+        </Button>
         <Button
             variant="outline"
             size="sm"
             onclick={() => openErrorReport(notification)}
-            >{msgs.inbound_report()}</Button
         >
+            {msgs.inbound_report()}
+        </Button>
     </div>
 </div>

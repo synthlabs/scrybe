@@ -9,11 +9,7 @@
         runtime_status === "downloading" || runtime_status === "loading",
     );
     let state = $derived(
-        listening
-            ? "listening"
-            : starting || model_busy
-              ? "starting"
-              : "idle",
+        listening ? "listening" : starting || model_busy ? "starting" : "idle",
     );
     let label = $derived(
         starting

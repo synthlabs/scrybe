@@ -54,12 +54,12 @@
             style="--sidebar-width: {SIDEBAR_WIDTH_MOBILE};"
             {side}
         >
-            <Sheet.Title class="sr-only"
-                >{msgs.sidebar_navigation()}</Sheet.Title
-            >
-            <Sheet.Description class="sr-only"
-                >{msgs.sidebar_navigation_description()}</Sheet.Description
-            >
+            <Sheet.Title class="sr-only">
+                {msgs.sidebar_navigation()}
+            </Sheet.Title>
+            <Sheet.Description class="sr-only">
+                {msgs.sidebar_navigation_description()}
+            </Sheet.Description>
             <div class="flex h-full w-full flex-col">
                 {@render children?.()}
             </div>

@@ -34,8 +34,8 @@ With GNU Make and `toke` available on `PATH`, these optional shortcuts cover com
 | `make install`          | Build and install the production desktop application.                     |
 | `make install-internal` | Build and install with the internal checkout enabled.                     |
 | `make check`            | Run frontend and Rust checks.                                             |
-| `make format`           | Format tracked Scrybe source, tests, scripts, docs, and configuration.     |
-| `make patch`            | Prepare and commit a local patch release without pushing.                  |
+| `make format`           | Format tracked Scrybe source, tests, scripts, docs, and configuration.    |
+| `make patch`            | Prepare and commit a local patch release without pushing.                 |
 | `make test`             | Run the sequential portable test suites.                                  |
 | `make verify`           | Check/build the frontend, run tests, and check Rust formatting and diffs. |
 | `make test-packaging`   | Run packaging integration and installer tests.                            |
@@ -114,11 +114,11 @@ README and its images unchanged.
 
 Prerequisites beyond the normal app build tools:
 
-| Desktop           | Screenshot tools and permissions                                                                                                                       |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Linux KDE Wayland | System Python with GI/AT-SPI 2 and GTK 3, `qdbus6`, Spectacle with `--no-shadow`, and an active accessibility-enabled KDE session.                     |
-| Linux X11         | System Python with GI/AT-SPI 2 and GTK 3, `xdotool`, `xprop`, ImageMagick 7 (`magick`), and a window manager exposing frame extents.                   |
-| macOS             | Xcode command-line tools (`swiftc`), Accessibility and Screen Recording permission for the terminal/helper.                                            |
+| Desktop           | Screenshot tools and permissions                                                                                                      |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Linux KDE Wayland | System Python with GI/AT-SPI 2 and GTK 3, `qdbus6`, Spectacle with `--no-shadow`, and an active accessibility-enabled KDE session.    |
+| Linux X11         | System Python with GI/AT-SPI 2 and GTK 3, `xdotool`, `xprop`, ImageMagick 7 (`magick`), and a window manager exposing frame extents.  |
+| macOS             | Xcode command-line tools (`swiftc`), Accessibility and Screen Recording permission for the terminal/helper.                           |
 | Windows 10 1903+  | Windows PowerShell, .NET 8 SDK, and an interactive desktop with UI Automation access. Normal Windows build prerequisites still apply. |
 
 Linux defaults to `/usr/bin/python3`; set `SCRYBE_SCREENSHOT_PYTHON` to another

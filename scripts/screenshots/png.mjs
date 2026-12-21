@@ -22,7 +22,7 @@ export function validatePng(bytes) {
         ended = false,
         dataEnded = false;
     const data = [];
-    for (let offset = 8; offset < bytes.length; ) {
+    for (let offset = 8; offset < bytes.length;) {
         if (offset + 12 > bytes.length) invalid();
         const length = bytes.readUInt32BE(offset);
         const end = offset + length + 12;

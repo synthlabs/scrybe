@@ -3,10 +3,7 @@
     import { cn } from "$lib/utils.ts";
     import type { WithElementRef } from "bits-ui";
     import type { HTMLAttributes } from "svelte/elements";
-    import {
-        SIDEBAR_WIDTH,
-        SIDEBAR_WIDTH_ICON,
-    } from "./constants.ts";
+    import { SIDEBAR_WIDTH, SIDEBAR_WIDTH_ICON } from "./constants.ts";
     import { setSidebar } from "./context.svelte.ts";
 
     let {

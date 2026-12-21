@@ -27,8 +27,9 @@
         <Label
             for={id}
             class="min-w-0 flex-1 cursor-pointer text-sm leading-6 font-medium"
-            >{label}</Label
         >
+            {label}
+        </Label>
         <Switch
             {id}
             {checked}
@@ -45,9 +46,9 @@
             <summary
                 class="focus-visible:outline-scrybe flex min-h-8 w-fit max-w-full cursor-pointer items-center gap-2 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2"
             >
-                <Info class="size-4 shrink-0" /><span class="min-w-0"
-                    >{msgs.settings_technical_details()}</span
-                >
+                <Info class="size-4 shrink-0" /><span class="min-w-0">
+                    {msgs.settings_technical_details()}
+                </span>
             </summary>
             <p class="mt-1">{details}</p>
         </details>

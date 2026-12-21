@@ -1,29 +1,26 @@
 {
-  "extends": "$app/tsconfig",
-  "compilerOptions": {
-    "allowJs": true,
-    "checkJs": true,
-    "esModuleInterop": true,
-    "forceConsistentCasingInFileNames": true,
-    "resolveJsonModule": true,
-    "skipLibCheck": true,
-    "sourceMap": true,
-    "strict": true,
-    "moduleResolution": "bundler",
-    "allowImportingTsExtensions": true,
-    "types": [
-      "$app/types",
-      "node"
+    "extends": "$app/tsconfig",
+    "compilerOptions": {
+        "allowJs": true,
+        "checkJs": true,
+        "esModuleInterop": true,
+        "forceConsistentCasingInFileNames": true,
+        "resolveJsonModule": true,
+        "skipLibCheck": true,
+        "sourceMap": true,
+        "strict": true,
+        "moduleResolution": "bundler",
+        "allowImportingTsExtensions": true,
+        "types": ["$app/types", "node"]
+    },
+    "include": [
+        "src/**/*.js",
+        "src/**/*.ts",
+        "src/**/*.svelte",
+        "tests/**/*.js",
+        "tests/**/*.ts",
+        "tests/**/*.svelte",
+        "vite.config.js",
+        ".svelte-kit/types/**/$types.d.ts"
     ]
-  },
-  "include": [
-    "src/**/*.js",
-    "src/**/*.ts",
-    "src/**/*.svelte",
-    "tests/**/*.js",
-    "tests/**/*.ts",
-    "tests/**/*.svelte",
-    "vite.config.js",
-    ".svelte-kit/types/**/$types.d.ts"
-  ]
 }

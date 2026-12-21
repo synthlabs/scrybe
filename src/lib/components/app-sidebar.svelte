@@ -57,8 +57,9 @@
             />
             <span
                 class="text-foreground block max-w-32 overflow-hidden text-(length:--scrybe-text-wordmark) font-semibold tracking-[0.08em] whitespace-nowrap opacity-100 transition-[max-width,opacity] duration-(--scrybe-duration-standard) ease-linear group-data-[collapsible=icon]:max-w-0 group-data-[collapsible=icon]:opacity-0"
-                >SCRYBE</span
             >
+                SCRYBE
+            </span>
         </a>
     </Sidebar.Header>
     <Sidebar.Content class="px-1">
@@ -94,9 +95,9 @@
                         </Button>
                     {/snippet}
                 </Tooltip.Trigger>
-                <Tooltip.Content side="right"
-                    >{msgs.sidebar_about()}</Tooltip.Content
-                >
+                <Tooltip.Content side="right">
+                    {msgs.sidebar_about()}
+                </Tooltip.Content>
             </Tooltip.Root>
         </div>
     </Sidebar.Footer>
