@@ -20,6 +20,7 @@ const host = process.env.TAURI_DEV_HOST;
 
 // https://vitejs.dev/config/
 export default defineConfig(async () => ({
+    resolve: { dedupe: ["svelte-sonner"] },
     plugins: [
         sveltekit({
             adapter: adapter(),
