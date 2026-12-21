@@ -34,6 +34,8 @@ With GNU Make and `toke` available on `PATH`, these optional shortcuts cover com
 | `make install`          | Build and install the production desktop application.                     |
 | `make install-internal` | Build and install with the internal checkout enabled.                     |
 | `make check`            | Run frontend and Rust checks.                                             |
+| `make format`           | Format tracked Scrybe source, tests, scripts, docs, and configuration.     |
+| `make patch`            | Prepare and commit a local patch release without pushing.                  |
 | `make test`             | Run the sequential portable test suites.                                  |
 | `make verify`           | Check/build the frontend, run tests, and check Rust formatting and diffs. |
 | `make test-packaging`   | Run packaging integration and installer tests.                            |
@@ -60,6 +62,30 @@ make install-internal TAURI_PACKAGING_INSTALL_ARTIFACT=/path/to/scrybe-0.2.16-1-
 
 Use a `.deb` artifact on Debian-family hosts or an NSIS `.exe` on Windows. Tauri
 bundles are under `target/release/bundle/`; Arch packages are under `package/`.
+
+### Formatting and patch releases
+
+Run `pnpm format:check` to preview formatting issues or `make format` (also
+`pnpm format`) to apply Prettier. Both skip generated files, release notes,
+archives, and the `utils` and `internal` checkouts.
+
+Run `make patch` from the repository root with the normal development tools,
+`vergo`, `sumry`, and either PowerShell on Windows or Bash and `jq` on macOS
+and Linux. Unset `ENABLE_INTERNAL`, commit or stash tracked edits, and move
+any untracked files out of `archive/` first. Other untracked files can stay.
+
+The command bumps the patch version, archives and updates `SUMRY.md`, and
+runs the local Cargo bindings generator. It commits the app manifests,
+`Cargo.lock`, release notes, archive, and changed public bindings as
+`chore(updater): version bump <version>`. It then runs the same formatter as
+`make format` and amends only files already in that commit. Other formatting
+changes stay unstaged. Review `git show --stat` and `git status` before pushing.
+
+If a step fails, inspect `git status` and `git log -1` before retrying.
+If the release commit exists, fix the failure, rerun `make format`, then run
+`node scripts/patch.mjs amend` only while that release is still HEAD and you
+have reviewed its pending changes. Otherwise, review and undo any partial
+release edits, including new archive files, before restarting `make patch`.
 
 ### README screenshots
 

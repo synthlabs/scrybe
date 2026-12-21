@@ -6,6 +6,14 @@ CARGO ?= cargo
 NODE ?= node
 POWERSHELL ?= powershell
 
+ifeq ($(OS),Windows_NT)
+PATCH_CMD := $(POWERSHELL) -NoProfile -ExecutionPolicy Bypass -File "$(CURDIR)/utils/scripts/patch.ps1"
+else
+PATCH_CMD := "$(CURDIR)/utils/scripts/patch.sh"
+endif
+
+FORMAT_CMD = $(TOKE) -v $(PNPM) run format
+
 TAURI_PACKAGING_PROJECT_ROOT := $(CURDIR)
 TAURI_PACKAGING_TOKE := $(TOKE)
 TAURI_PACKAGING_PNPM := $(PNPM)
@@ -31,6 +39,17 @@ dev-internal: check-internal
 .PHONY: run-force-update
 run-force-update:
 	$(NODE) scripts/run-force-update.mjs --pnpm $(PNPM)
+
+.PHONY: format patch
+format:
+	$(FORMAT_CMD)
+
+patch: export PATCH_FILES := package.json Cargo.lock src-tauri/Cargo.toml src-tauri/tauri.conf.json SUMRY.md archive/ src/lib/bindings.ts
+patch:
+	$(NODE) scripts/patch.mjs preflight
+	$(PATCH_CMD)
+	$(FORMAT_CMD)
+	$(NODE) scripts/patch.mjs amend
 
 build-internal: export ENABLE_INTERNAL := 1
 build-internal: check-internal

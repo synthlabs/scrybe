@@ -8,6 +8,8 @@
         "check": "pnpm paraglide && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json && i18n-lint ./messages",
         "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
         "dev": "vite dev",
+        "format": "node scripts/format.mjs --write",
+        "format:check": "node scripts/format.mjs --check",
         "preview": "vite preview",
         "tauri": "tauri",
         "test:unit": "vitest run --config vitest.config.ts",
