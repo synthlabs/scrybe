@@ -3,14 +3,17 @@ import type { ErrorIncident } from "$utils/inbound/controller";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import {
     commands,
+    type CachedLanguageModel,
+    type ModelProgress,
     type ModelSelection,
     type ModelSource,
-    type SettingsApplyPhase,
     type SettingsError,
     type SettingsValues_Serialize as SettingsValues,
 } from "$lib/bindings";
 import { DefaultAppState } from "$lib/defaults";
+import { isModelErrorKind, type ModelMode } from "$lib/settings/model-status";
 import {
+    modelFilename,
     reconcileValues,
     resetAdvanced,
     sameValues,
@@ -20,7 +23,7 @@ import { app_state, internal_state } from "./state.svelte";
 
 const copy = <T>(value: T): T => structuredClone($state.snapshot(value)) as T;
 
-export type ModelMode = "en" | "ru" | "custom";
+export type { ModelMode };
 
 export function modelSourceMode(source: ModelSource): ModelMode {
     return source.kind === "custom" ? "custom" : source.language;
@@ -34,7 +37,8 @@ class SettingsEditor {
     model_open = $state(false);
     choices_open = $state(false);
     busy = $state(false);
-    phase: SettingsApplyPhase = $state("applying");
+    model_progress: ModelProgress | null = $state(null);
+    cached_languages: CachedLanguageModel[] = $state([]);
     error: SettingsError | null = $state(null);
     error_report: ErrorIncident | null = $state(null);
     applySequence = $state(0);
@@ -69,6 +73,52 @@ class SettingsEditor {
                     app_state.obj.transcription_settings,
                 ))
         );
+    }
+    get model_error(): SettingsError | null {
+        return this.error && isModelErrorKind(this.error.kind)
+            ? this.error
+            : null;
+    }
+    get has_footer_error(): boolean {
+        return this.error !== null && !isModelErrorKind(this.error.kind);
+    }
+    async syncModelStatus() {
+        try {
+            const snapshot = await commands.getModelStatus();
+            if (snapshot && Array.isArray(snapshot.cached_languages)) {
+                this.cached_languages = snapshot.cached_languages;
+                if (
+                    !this.busy ||
+                    snapshot.active_progress?.origin === "apply"
+                ) {
+                    this.model_progress = snapshot.active_progress ?? null;
+                }
+            }
+        } catch {
+            // Best-effort status hydration.
+        }
+    }
+    connectModelProgress(): () => void {
+        let active = true;
+        let unlisten: UnlistenFn | undefined;
+        void listen<ModelProgress | null>("model_progress", (event) => {
+            if (!active) return;
+            const previous = this.model_progress;
+            this.model_progress = event.payload ?? null;
+            if (previous !== null && this.model_progress === null) {
+                void this.syncModelStatus();
+            }
+        }).then((fn) => {
+            if (!active) {
+                fn();
+            } else {
+                unlisten = fn;
+            }
+        });
+        return () => {
+            active = false;
+            unlisten?.();
+        };
     }
     reconcile(saved: SettingsValues) {
         if (this.draft && this.baseline)
@@ -135,20 +185,22 @@ class SettingsEditor {
         this.busy = true;
         this.error = null;
         this.error_report = null;
-        this.phase =
-            this.model?.kind === "managed"
-                ? "downloading"
-                : this.model
-                  ? "loading"
-                  : "applying";
-        let unlisten: UnlistenFn | undefined;
+        if (this.model) {
+            this.model_progress = {
+                origin: "apply",
+                target: copy(this.model),
+                stage: this.model.kind === "managed" ? "checking" : "loading",
+                model_name:
+                    this.model.kind === "custom"
+                        ? modelFilename(this.model.path)
+                        : "",
+                downloaded_bytes: 0,
+                total_bytes: 0,
+                completed_files: 0,
+                total_files: 0,
+            };
+        }
         try {
-            unlisten = await listen<SettingsApplyPhase>(
-                "settings_apply_progress",
-                (event) => {
-                    this.phase = event.payload;
-                },
-            );
             const result = await commands.applySettings({
                 values: copy(this.values),
                 model: copy(this.model),
@@ -164,6 +216,7 @@ class SettingsEditor {
             this.model_mode_draft = null;
             this.lastResult = "applied";
             this.applySequence += 1;
+            void this.syncModelStatus();
             return true;
         } catch (error) {
             this.error_report = captureInlineError(error, "settings.apply");
@@ -184,7 +237,9 @@ class SettingsEditor {
             this.applySequence += 1;
             return false;
         } finally {
-            unlisten?.();
+            if (this.model_progress?.origin === "apply") {
+                this.model_progress = null;
+            }
             this.busy = false;
         }
     }

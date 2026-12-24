@@ -14,7 +14,7 @@ use tauri_plugin_store::StoreExt;
 use tracing::warn;
 
 use crate::{
-    models::ModelStore,
+    models::{ModelPackProgress, ModelStore},
     types::{AppState, ModelLanguage, ModelSource},
     AsrRuntimeState, InternalState, SessionRuntime, SharedAsrEngine, StateSyncer,
     StateSyncerConfig, WebsocketManager,
@@ -25,6 +25,7 @@ pub struct SettingsRuntime {
     pub operation: Mutex<()>,
     pub commit: Mutex<()>,
     pub generation: AtomicU64,
+    pub active_model_progress: Mutex<Option<ModelProgress>>,
 }
 
 impl SettingsRuntime {
@@ -121,12 +122,138 @@ impl SettingsError {
     }
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-pub enum SettingsApplyPhase {
+pub enum ModelProgressStage {
+    Checking,
     Downloading,
+    Installing,
     Loading,
-    Applying,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelProgressOrigin {
+    Startup,
+    Apply,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct ModelProgress {
+    pub origin: ModelProgressOrigin,
+    pub target: ModelSelection,
+    pub stage: ModelProgressStage,
+    pub model_name: String,
+    pub downloaded_bytes: u64,
+    pub total_bytes: u64,
+    pub completed_files: u32,
+    pub total_files: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct CachedLanguageModel {
+    pub language: ModelLanguage,
+    pub name: String,
+    pub version: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
+pub struct ModelStatusSnapshot {
+    pub cached_languages: Vec<CachedLanguageModel>,
+    pub active_progress: Option<ModelProgress>,
+}
+
+pub(crate) fn pack_progress_to_model_progress(
+    origin: ModelProgressOrigin,
+    language: ModelLanguage,
+    progress: ModelPackProgress,
+) -> ModelProgress {
+    let target = ModelSelection::Managed { language };
+    match progress {
+        ModelPackProgress::Checking => ModelProgress {
+            origin,
+            target,
+            stage: ModelProgressStage::Checking,
+            model_name: String::new(),
+            downloaded_bytes: 0,
+            total_bytes: 0,
+            completed_files: 0,
+            total_files: 0,
+        },
+        ModelPackProgress::Downloading {
+            model_name,
+            downloaded_bytes,
+            total_bytes,
+            completed_files,
+            total_files,
+        } => ModelProgress {
+            origin,
+            target,
+            stage: ModelProgressStage::Downloading,
+            model_name,
+            downloaded_bytes,
+            total_bytes,
+            completed_files,
+            total_files,
+        },
+        ModelPackProgress::Installing {
+            model_name,
+            processed_bytes,
+            total_bytes,
+            completed_files,
+            total_files,
+        } => ModelProgress {
+            origin,
+            target,
+            stage: ModelProgressStage::Installing,
+            model_name,
+            downloaded_bytes: processed_bytes,
+            total_bytes,
+            completed_files,
+            total_files,
+        },
+    }
+}
+
+pub(crate) fn publish_model_progress(app: &AppHandle, progress: Option<ModelProgress>) {
+    if let Some(runtime) = app.try_state::<SettingsRuntime>() {
+        *runtime.active_model_progress.lock().unwrap() = progress.clone();
+    }
+    let _ = app.emit("model_progress", &progress);
+}
+
+pub(crate) fn clear_model_progress_for(app: &AppHandle, origin: ModelProgressOrigin) {
+    let should_clear = if let Some(runtime) = app.try_state::<SettingsRuntime>() {
+        let mut guard = runtime.active_model_progress.lock().unwrap();
+        if guard.as_ref().is_some_and(|item| item.origin == origin) {
+            *guard = None;
+            true
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    if should_clear {
+        let _ = app.emit("model_progress", Option::<ModelProgress>::None);
+    }
+}
+
+pub(crate) struct ModelProgressGuard {
+    app: AppHandle,
+    origin: ModelProgressOrigin,
+}
+
+impl ModelProgressGuard {
+    pub(crate) fn new(app: AppHandle, origin: ModelProgressOrigin) -> Self {
+        Self { app, origin }
+    }
+}
+
+impl Drop for ModelProgressGuard {
+    fn drop(&mut self) {
+        clear_model_progress_for(&self.app, self.origin);
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -197,10 +324,6 @@ fn prepare_change<M>(
     })
 }
 
-fn progress(app: &AppHandle, phase: SettingsApplyPhase) {
-    let _ = app.emit("settings_apply_progress", phase);
-}
-
 struct PreparedModel {
     engine: SherpaStreamingEngine,
     runtime: AsrRuntimeState,
@@ -215,8 +338,15 @@ fn resolve_selection(
         ModelSelection::Managed { language } => {
             let installed = match tauri::async_runtime::block_on(store.ensure_latest_pack(
                 language,
-                || {
-                    progress(app, SettingsApplyPhase::Downloading);
+                |pack_progress| {
+                    publish_model_progress(
+                        app,
+                        Some(pack_progress_to_model_progress(
+                            ModelProgressOrigin::Apply,
+                            language,
+                            pack_progress,
+                        )),
+                    );
                 },
             )) {
                 Ok(pack) => (pack, true),
@@ -271,7 +401,25 @@ fn prepare_model(
     resolved: &ResolvedModel,
     config: &StreamingConfig,
 ) -> Result<PreparedModel, SettingsError> {
-    progress(app, SettingsApplyPhase::Loading);
+    let target = match resolved.source {
+        ModelSource::Managed { language } => ModelSelection::Managed { language },
+        ModelSource::Custom => ModelSelection::Custom {
+            path: resolved.path.clone(),
+        },
+    };
+    publish_model_progress(
+        app,
+        Some(ModelProgress {
+            origin: ModelProgressOrigin::Apply,
+            target: target.clone(),
+            stage: ModelProgressStage::Loading,
+            model_name: resolved.name.clone(),
+            downloaded_bytes: 0,
+            total_bytes: 0,
+            completed_files: 0,
+            total_files: 0,
+        }),
+    );
     let pack = ModelPackSpec::detect(&resolved.path)
         .map_err(|error| SettingsError::new(SettingsErrorKind::ModelLoad, error))?;
     let (model_id, model_name, model_version) = if !resolved.name.is_empty() {
@@ -287,6 +435,21 @@ fn prepare_model(
     } else {
         (String::new(), pack.name.clone(), String::new())
     };
+    if resolved.name.is_empty() && !model_name.is_empty() {
+        publish_model_progress(
+            app,
+            Some(ModelProgress {
+                origin: ModelProgressOrigin::Apply,
+                target,
+                stage: ModelProgressStage::Loading,
+                model_name: model_name.clone(),
+                downloaded_bytes: 0,
+                total_bytes: 0,
+                completed_files: 0,
+                total_files: 0,
+            }),
+        );
+    }
     let provider = config.provider.clone();
     let engine = SherpaStreamingEngine::new(pack, config.clone())
         .map_err(|error| SettingsError::new(SettingsErrorKind::ModelLoad, error))?;
@@ -351,6 +514,7 @@ fn apply(app: &AppHandle, mut request: SettingsRequest) -> Result<SettingsSnapsh
         .map(|guard| guard.is_some())
         .unwrap_or(true);
     let model_store = app.state::<ModelStore>().inner().clone();
+    let _progress_guard = ModelProgressGuard::new(app.clone(), ModelProgressOrigin::Apply);
     let prepared = prepare_change(
         request,
         &current,
@@ -365,7 +529,6 @@ fn apply(app: &AppHandle, mut request: SettingsRequest) -> Result<SettingsSnapsh
     } else {
         None
     };
-    progress(app, SettingsApplyPhase::Applying);
     let _commit = runtime.commit.lock().unwrap();
     let previous = syncer.snapshot::<AppState>("app_state");
     let mut next = previous.clone();
@@ -424,6 +587,31 @@ fn apply(app: &AppHandle, mut request: SettingsRequest) -> Result<SettingsSnapsh
         ws.inner().clone().broadcast(message);
     }
     Ok(prepared.snapshot)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_model_status(app: AppHandle) -> ModelStatusSnapshot {
+    let model_store = app.state::<ModelStore>();
+    let cached_languages = model_store
+        .list_cached_packs()
+        .into_iter()
+        .map(|pack| CachedLanguageModel {
+            language: pack.language,
+            name: pack.name,
+            version: pack.version,
+        })
+        .collect();
+    let active_progress = app
+        .state::<SettingsRuntime>()
+        .active_model_progress
+        .lock()
+        .unwrap()
+        .clone();
+    ModelStatusSnapshot {
+        cached_languages,
+        active_progress,
+    }
 }
 
 #[tauri::command]

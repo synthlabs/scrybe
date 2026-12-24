@@ -38,14 +38,18 @@ use ws::WebsocketManager;
 
 mod internal;
 mod models;
-use models::ModelStore;
+use models::{ModelPackProgress, ModelStore};
 mod session;
 use session::{
     RunControl, SessionError, SessionErrorKind, SessionRequest, SessionReset, SessionRuntime,
     StartupPhase, START_POLL, START_TIMEOUT,
 };
 mod settings;
-use settings::{apply_settings, SettingsRuntime, SettingsValues};
+use settings::{
+    apply_settings, get_model_status, pack_progress_to_model_progress, publish_model_progress,
+    ModelProgress, ModelProgressGuard, ModelProgressOrigin, ModelProgressStage, ModelSelection,
+    SettingsRuntime, SettingsValues,
+};
 mod types;
 mod ws;
 
@@ -280,7 +284,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<types::WebsocketResponse>()
         .typ::<types::ModelLanguage>()
         .typ::<types::ModelSource>()
-        .typ::<settings::SettingsApplyPhase>()
+        .typ::<settings::ModelProgress>()
+        .typ::<settings::ModelProgressStage>()
+        .typ::<settings::ModelProgressOrigin>()
+        .typ::<settings::CachedLanguageModel>()
+        .typ::<settings::ModelStatusSnapshot>()
         .typ::<scrybe_core::asr::StreamingConfig>()
         .typ::<scrybe_core::asr::EndpointRules>()
         .typ::<scrybe_core::asr::TranscriptItem>()
@@ -298,6 +306,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             new_session,
             get_transcribe_running,
             get_audio_devices,
+            get_model_status,
             apply_settings,
             emit_state,
             sync_commands::subscribe_state,
@@ -1046,17 +1055,37 @@ fn spawn_startup_model_sync(
 ) {
     let generation = app.state::<SettingsRuntime>().current_generation();
     tauri::async_runtime::spawn(async move {
+        let progress_guard = (!has_cached_engine)
+            .then(|| ModelProgressGuard::new(app.clone(), ModelProgressOrigin::Startup));
         let on_download_app = app.clone();
         let on_download_syncer = syncer.clone();
+        let mut published_downloading = false;
         let installed = match store
-            .ensure_latest_pack(language, move || {
+            .ensure_latest_pack(language, move |pack_progress| {
                 if !has_cached_engine {
                     let runtime = on_download_app.state::<SettingsRuntime>();
                     if runtime.current_generation() == generation {
-                        publish_asr_runtime(
+                        if !published_downloading
+                            && matches!(
+                                pack_progress,
+                                ModelPackProgress::Downloading { .. }
+                                    | ModelPackProgress::Installing { .. }
+                            )
+                        {
+                            published_downloading = true;
+                            publish_asr_runtime(
+                                &on_download_app,
+                                &on_download_syncer,
+                                AsrRuntimeState::downloading(),
+                            );
+                        }
+                        publish_model_progress(
                             &on_download_app,
-                            &on_download_syncer,
-                            AsrRuntimeState::downloading(),
+                            Some(pack_progress_to_model_progress(
+                                ModelProgressOrigin::Startup,
+                                language,
+                                pack_progress,
+                            )),
                         );
                     }
                 }
@@ -1094,6 +1123,7 @@ fn spawn_startup_model_sync(
         let commit_syncer = syncer.clone();
         let commit_store = store.clone();
         let _ = tauri::async_runtime::spawn_blocking(move || {
+            let _progress_guard = progress_guard;
             let runtime = commit_app.state::<SettingsRuntime>();
             if runtime.current_generation() != generation {
                 return;
@@ -1129,6 +1159,19 @@ fn spawn_startup_model_sync(
 
             if !has_cached_engine {
                 publish_asr_runtime(&commit_app, &commit_syncer, AsrRuntimeState::loading());
+                publish_model_progress(
+                    &commit_app,
+                    Some(ModelProgress {
+                        origin: ModelProgressOrigin::Startup,
+                        target: ModelSelection::Managed { language },
+                        stage: ModelProgressStage::Loading,
+                        model_name: installed.name.clone(),
+                        downloaded_bytes: 0,
+                        total_bytes: 0,
+                        completed_files: 0,
+                        total_files: 0,
+                    }),
+                );
             }
 
             let streaming_config = commit_syncer

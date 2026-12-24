@@ -4,7 +4,7 @@ use std::{
     io::{Read, Write},
     path::{Component, Path, PathBuf},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use scrybe_core::asr::ModelPackSpec;
@@ -22,8 +22,28 @@ const POINTER_LIMIT: usize = 16 * 1024;
 const CATALOG_LIMIT: usize = 4 * 1024 * 1024;
 const BUFFER_SIZE: usize = 64 * 1024;
 const MAX_ATTEMPTS: u32 = 3;
+const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(60);
 const INSTALL_MANIFEST_FILENAME: &str = ".install-manifest.json";
 const CURRENT_POINTER_FILENAME: &str = "current.json";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModelPackProgress {
+    Checking,
+    Downloading {
+        model_name: String,
+        downloaded_bytes: u64,
+        total_bytes: u64,
+        completed_files: u32,
+        total_files: u32,
+    },
+    Installing {
+        model_name: String,
+        processed_bytes: u64,
+        total_bytes: u64,
+        completed_files: u32,
+        total_files: u32,
+    },
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum ModelStoreError {
@@ -355,6 +375,13 @@ impl ModelStore {
         })
     }
 
+    pub fn list_cached_packs(&self) -> Vec<InstalledPack> {
+        [ModelLanguage::En, ModelLanguage::Ru]
+            .into_iter()
+            .filter_map(|language| self.resolve_cached_pack(language))
+            .collect()
+    }
+
     pub fn read_pack_metadata(&self, path: &Path) -> Option<(String, String, String)> {
         let manifest = read_install_manifest(path).ok()?;
         Some((manifest.id, manifest.name, manifest.version))
@@ -363,11 +390,12 @@ impl ModelStore {
     pub async fn ensure_latest_pack<F>(
         &self,
         language: ModelLanguage,
-        mut on_download_start: F,
+        mut on_progress: F,
     ) -> Result<InstalledPack, ModelStoreError>
     where
-        F: FnMut(),
+        F: FnMut(ModelPackProgress),
     {
+        on_progress(ModelPackProgress::Checking);
         let catalog = self.fetch_catalog().await?;
         let pack = catalog.default_pack(language)?.clone();
         let target_dir_name = pack.install_dir_name();
@@ -395,7 +423,6 @@ impl ModelStore {
             }
         }
 
-        on_download_start();
         let reuse_sources = self.collect_reusable_files(language);
         let staging_root = self.staging_dir();
         fs::create_dir_all(&staging_root)?;
@@ -403,7 +430,13 @@ impl ModelStore {
         fs::create_dir_all(&staged_dir)?;
 
         let result = self
-            .populate_staged_pack(&staged_dir, &pack, &catalog.sha256, &reuse_sources)
+            .populate_staged_pack(
+                &staged_dir,
+                &pack,
+                &catalog.sha256,
+                &reuse_sources,
+                &mut on_progress,
+            )
             .await;
 
         if let Err(err) = result {
@@ -505,14 +538,18 @@ impl ModelStore {
         Ok(catalog)
     }
 
-    async fn populate_staged_pack(
+    async fn populate_staged_pack<F>(
         &self,
         staged_dir: &Path,
         pack: &CatalogPack,
         catalog_sha256: &str,
         reuse_sources: &HashMap<String, PathBuf>,
-    ) -> Result<(), ModelStoreError> {
-        let mut records = Vec::with_capacity(pack.files.len());
+        on_progress: &mut F,
+    ) -> Result<(), ModelStoreError>
+    where
+        F: FnMut(ModelPackProgress),
+    {
+        let mut to_download: Vec<(&CatalogArtifact, PathBuf, PathBuf)> = Vec::new();
         for artifact in &pack.files {
             let dest = staged_dir.join(&artifact.filename);
             let mut reused = false;
@@ -522,15 +559,109 @@ impl ModelStore {
                 }
             }
             if !reused {
-                self.download_and_decompress_artifact(artifact, &dest)
-                    .await?;
+                let compressed_path = dest.with_extension("zst.part");
+                to_download.push((artifact, dest, compressed_path));
             }
-            records.push(InstalledFileRecord {
+        }
+
+        if !to_download.is_empty() {
+            let total_files = to_download.len() as u32;
+            let total_download_bytes: u64 = to_download
+                .iter()
+                .map(|(artifact, _, _)| artifact.size)
+                .sum();
+            on_progress(ModelPackProgress::Downloading {
+                model_name: pack.name.clone(),
+                downloaded_bytes: 0,
+                total_bytes: total_download_bytes,
+                completed_files: 0,
+                total_files,
+            });
+
+            let mut completed_download_bytes = 0_u64;
+            let mut last_emit = Instant::now();
+            for (index, (artifact, _, compressed_path)) in to_download.iter().enumerate() {
+                let completed_files = index as u32;
+                self.download_compressed_with_retries(artifact, compressed_path, |file_bytes| {
+                    let is_complete = file_bytes >= artifact.size;
+                    if is_complete || last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL {
+                        last_emit = Instant::now();
+                        on_progress(ModelPackProgress::Downloading {
+                            model_name: pack.name.clone(),
+                            downloaded_bytes: completed_download_bytes.saturating_add(file_bytes),
+                            total_bytes: total_download_bytes,
+                            completed_files,
+                            total_files,
+                        });
+                    }
+                })
+                .await?;
+                completed_download_bytes = completed_download_bytes.saturating_add(artifact.size);
+                last_emit = Instant::now();
+                on_progress(ModelPackProgress::Downloading {
+                    model_name: pack.name.clone(),
+                    downloaded_bytes: completed_download_bytes,
+                    total_bytes: total_download_bytes,
+                    completed_files: completed_files + 1,
+                    total_files,
+                });
+            }
+
+            let total_install_bytes: u64 = to_download
+                .iter()
+                .map(|(artifact, _, _)| artifact.decompressed_size)
+                .sum();
+            on_progress(ModelPackProgress::Installing {
+                model_name: pack.name.clone(),
+                processed_bytes: 0,
+                total_bytes: total_install_bytes,
+                completed_files: 0,
+                total_files,
+            });
+
+            let mut completed_install_bytes = 0_u64;
+            last_emit = Instant::now();
+            for (index, (artifact, dest, compressed_path)) in to_download.iter().enumerate() {
+                let completed_files = index as u32;
+                let decompress_result =
+                    decompress_and_verify(compressed_path, dest, artifact, |file_written| {
+                        let is_complete = file_written >= artifact.decompressed_size;
+                        if is_complete || last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL {
+                            last_emit = Instant::now();
+                            on_progress(ModelPackProgress::Installing {
+                                model_name: pack.name.clone(),
+                                processed_bytes: completed_install_bytes
+                                    .saturating_add(file_written),
+                                total_bytes: total_install_bytes,
+                                completed_files,
+                                total_files,
+                            });
+                        }
+                    });
+                let _ = fs::remove_file(compressed_path);
+                decompress_result?;
+                completed_install_bytes =
+                    completed_install_bytes.saturating_add(artifact.decompressed_size);
+                last_emit = Instant::now();
+                on_progress(ModelPackProgress::Installing {
+                    model_name: pack.name.clone(),
+                    processed_bytes: completed_install_bytes,
+                    total_bytes: total_install_bytes,
+                    completed_files: completed_files + 1,
+                    total_files,
+                });
+            }
+        }
+
+        let records = pack
+            .files
+            .iter()
+            .map(|artifact| InstalledFileRecord {
                 filename: artifact.filename.clone(),
                 decompressed_size: artifact.decompressed_size,
                 decompressed_sha256: artifact.decompressed_sha256.clone(),
-            });
-        }
+            })
+            .collect();
 
         let manifest = InstallManifest {
             schema_version: 1,
@@ -547,17 +678,20 @@ impl ModelStore {
         Ok(())
     }
 
-    async fn download_and_decompress_artifact(
+    async fn download_compressed_with_retries<F>(
         &self,
         artifact: &CatalogArtifact,
-        dest: &Path,
-    ) -> Result<(), ModelStoreError> {
-        let compressed_path = dest.with_extension("zst.part");
+        compressed_path: &Path,
+        mut on_bytes: F,
+    ) -> Result<(), ModelStoreError>
+    where
+        F: FnMut(u64),
+    {
         let mut last_error = None;
 
         for attempt in 1..=MAX_ATTEMPTS {
             match self
-                .download_compressed_once(artifact, &compressed_path)
+                .download_compressed_once(artifact, compressed_path, &mut on_bytes)
                 .await
             {
                 Ok(()) => {
@@ -565,12 +699,13 @@ impl ModelStore {
                     break;
                 }
                 Err(err) => {
-                    let _ = fs::remove_file(&compressed_path);
+                    let _ = fs::remove_file(compressed_path);
                     let retryable = err.retryable();
                     last_error = Some(err);
                     if !retryable || attempt == MAX_ATTEMPTS {
                         break;
                     }
+                    on_bytes(0);
                     tokio::time::sleep(self.retry_backoff(attempt)).await;
                 }
             }
@@ -580,16 +715,18 @@ impl ModelStore {
             return Err(err);
         }
 
-        let decompress_result = decompress_and_verify(&compressed_path, dest, artifact);
-        let _ = fs::remove_file(&compressed_path);
-        decompress_result
+        Ok(())
     }
 
-    async fn download_compressed_once(
+    async fn download_compressed_once<F>(
         &self,
         artifact: &CatalogArtifact,
         compressed_path: &Path,
-    ) -> Result<(), ModelStoreError> {
+        on_bytes: &mut F,
+    ) -> Result<(), ModelStoreError>
+    where
+        F: FnMut(u64),
+    {
         let url = self.rewrite_url(&artifact.url);
         let mut response = self
             .client
@@ -632,6 +769,7 @@ impl ModelStore {
             }
             hasher.update(&chunk);
             file.write_all(&chunk)?;
+            on_bytes(downloaded);
         }
         file.flush()?;
 
@@ -917,11 +1055,15 @@ fn hex_encode(bytes: &[u8]) -> String {
     out
 }
 
-fn decompress_and_verify(
+fn decompress_and_verify<F>(
     compressed_path: &Path,
     dest: &Path,
     artifact: &CatalogArtifact,
-) -> Result<(), ModelStoreError> {
+    mut on_bytes: F,
+) -> Result<(), ModelStoreError>
+where
+    F: FnMut(u64),
+{
     let input = File::open(compressed_path)?;
     let mut decoder =
         zstd::stream::Decoder::new(input).map_err(|source| ModelStoreError::Decompression {
@@ -953,6 +1095,7 @@ fn decompress_and_verify(
         }
         hasher.update(&buf[..n]);
         output.write_all(&buf[..n])?;
+        on_bytes(written);
     }
     output.flush()?;
 
@@ -1098,7 +1241,6 @@ fn move_dir(from: &Path, to: &Path) -> Result<(), std::io::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use warp::Filter;
 
     struct FixtureArtifact {
@@ -1381,18 +1523,72 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = ModelStore::with_test_origin(dir.path().to_path_buf(), origin);
 
-        let download_callbacks = Arc::new(AtomicUsize::new(0));
-        let cb = download_callbacks.clone();
+        let events_v1 = Arc::new(Mutex::new(Vec::new()));
+        let cb = events_v1.clone();
         let installed_v1 = store
-            .ensure_latest_pack(ModelLanguage::En, move || {
-                cb.fetch_add(1, Ordering::SeqCst);
+            .ensure_latest_pack(ModelLanguage::En, move |progress| {
+                cb.lock().unwrap().push(progress);
             })
             .await
             .unwrap();
 
         assert_eq!(installed_v1.id, "nemotron-en-0.6b-160ms-int8");
         assert_eq!(installed_v1.version, "2026-01");
-        assert_eq!(download_callbacks.load(Ordering::SeqCst), 1);
+        {
+            let events = events_v1.lock().unwrap();
+            assert_eq!(events.first(), Some(&ModelPackProgress::Checking));
+            let download_events: Vec<_> = events
+                .iter()
+                .filter_map(|event| match event {
+                    ModelPackProgress::Downloading {
+                        downloaded_bytes,
+                        total_bytes,
+                        completed_files,
+                        total_files,
+                        ..
+                    } => Some((
+                        *downloaded_bytes,
+                        *total_bytes,
+                        *completed_files,
+                        *total_files,
+                    )),
+                    _ => None,
+                })
+                .collect();
+            assert!(!download_events.is_empty());
+            assert_eq!(download_events.first().unwrap().0, 0);
+            let last_dl = download_events.last().unwrap();
+            assert!(last_dl.1 > 0);
+            assert_eq!(last_dl.0, last_dl.1);
+            assert_eq!(last_dl.2, last_dl.3);
+            assert!(download_events
+                .windows(2)
+                .all(|pair| pair[0].0 <= pair[1].0));
+
+            let install_events: Vec<_> = events
+                .iter()
+                .filter_map(|event| match event {
+                    ModelPackProgress::Installing {
+                        processed_bytes,
+                        total_bytes,
+                        completed_files,
+                        total_files,
+                        ..
+                    } => Some((
+                        *processed_bytes,
+                        *total_bytes,
+                        *completed_files,
+                        *total_files,
+                    )),
+                    _ => None,
+                })
+                .collect();
+            assert!(!install_events.is_empty());
+            let last_install = install_events.last().unwrap();
+            assert!(last_install.1 > 0);
+            assert_eq!(last_install.0, last_install.1);
+            assert_eq!(last_install.2, last_install.3);
+        }
         assert_eq!(state.lock().unwrap().object_hits, 5);
         assert!(state
             .lock()
@@ -1401,16 +1597,20 @@ mod tests {
             .iter()
             .any(|ua| ua.starts_with("scrybe/")));
 
-        // Second check for same version does not download again.
-        let cb2 = download_callbacks.clone();
+        // Second check for same version emits Checking only and does not download again.
+        let events_repeat = Arc::new(Mutex::new(Vec::new()));
+        let cb2 = events_repeat.clone();
         let repeated = store
-            .ensure_latest_pack(ModelLanguage::En, move || {
-                cb2.fetch_add(1, Ordering::SeqCst);
+            .ensure_latest_pack(ModelLanguage::En, move |progress| {
+                cb2.lock().unwrap().push(progress);
             })
             .await
             .unwrap();
         assert_eq!(repeated, installed_v1);
-        assert_eq!(download_callbacks.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            *events_repeat.lock().unwrap(),
+            vec![ModelPackProgress::Checking]
+        );
         assert_eq!(state.lock().unwrap().object_hits, 5);
 
         // Publish v2 with only encoder changed: decoder/joiner/tokens/pack.json are reused locally.
@@ -1424,7 +1624,7 @@ mod tests {
         }
 
         let installed_v2 = store
-            .ensure_latest_pack(ModelLanguage::En, || {})
+            .ensure_latest_pack(ModelLanguage::En, |_| {})
             .await
             .unwrap();
         assert_eq!(installed_v2.version, "2026-02");
@@ -1439,15 +1639,19 @@ mod tests {
 
         // Russian default pack downloads T-One CTC cleanly.
         let installed_ru = store
-            .ensure_latest_pack(ModelLanguage::Ru, || {})
+            .ensure_latest_pack(ModelLanguage::Ru, |_| {})
             .await
             .unwrap();
         assert_eq!(installed_ru.id, "t-one-ru-ctc");
         assert_eq!(installed_ru.language, ModelLanguage::Ru);
         assert_eq!(
             store.resolve_cached_pack(ModelLanguage::Ru),
-            Some(installed_ru)
+            Some(installed_ru.clone())
         );
+        let cached = store.list_cached_packs();
+        assert_eq!(cached.len(), 2);
+        assert_eq!(cached[0], installed_v2);
+        assert_eq!(cached[1], installed_ru);
 
         server.abort();
     }
@@ -1481,14 +1685,14 @@ mod tests {
         let store = ModelStore::with_test_origin(dir.path().to_path_buf(), origin);
 
         let err = store
-            .ensure_latest_pack(ModelLanguage::En, || {})
+            .ensure_latest_pack(ModelLanguage::En, |_| {})
             .await
             .unwrap_err();
         assert!(matches!(err, ModelStoreError::HttpStatus(302, _)));
 
         state.lock().unwrap().redirect_pointer = false;
         let err = store
-            .ensure_latest_pack(ModelLanguage::En, || {})
+            .ensure_latest_pack(ModelLanguage::En, |_| {})
             .await
             .unwrap_err();
         assert!(matches!(err, ModelStoreError::ChecksumMismatch { .. }));

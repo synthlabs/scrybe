@@ -11,6 +11,7 @@ export const commands = {
 	newSession: (request: SessionRequest | null, options?: InvokeOptions) => __TAURI_INVOKE<SessionReset>("new_session", { request }, options),
 	getTranscribeRunning: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("get_transcribe_running", undefined, options),
 	getAudioDevices: (options?: InvokeOptions) => typedError<AudioDeviceOption_Serialize[], AudioError>(__TAURI_INVOKE("get_audio_devices", undefined, options)),
+	getModelStatus: (options?: InvokeOptions) => __TAURI_INVOKE<ModelStatusSnapshot_Serialize>("get_model_status", undefined, options),
 	applySettings: (request: SettingsRequest_Deserialize, options?: InvokeOptions) => typedError<SettingsSnapshot_Serialize, SettingsError>(__TAURI_INVOKE("apply_settings", { request }, options)),
 	emitState: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("emit_state", { name }, options),
 	subscribeState: (name: string, channel: Channel<SyncMessage>, mode: DeliveryMode | null, options?: InvokeOptions) => typedError<string, SyncError>(__TAURI_INVOKE("subscribe_state", { name, channel, mode }, options)),
@@ -157,6 +158,12 @@ export type AudioMetricsState_Serialize = {
 
 export type AudioSourceKind = "input" | "output";
 
+export type CachedLanguageModel = {
+	language: ModelLanguage,
+	name: string,
+	version: string,
+};
+
 /**  Controls whether updates are sent as adaptive deltas or full snapshots. */
 export type DeliveryMode = "delta" | "snapshot";
 
@@ -271,9 +278,36 @@ export type JsonValue = null | boolean | number | null | string | JsonValue[] | 
 
 export type ModelLanguage = "en" | "ru";
 
+export type ModelProgress = {
+	origin: ModelProgressOrigin,
+	target: ModelSelection,
+	stage: ModelProgressStage,
+	model_name: string,
+	downloaded_bytes: number,
+	total_bytes: number,
+	completed_files: number,
+	total_files: number,
+};
+
+export type ModelProgressOrigin = "startup" | "apply";
+
+export type ModelProgressStage = "checking" | "downloading" | "installing" | "loading";
+
 export type ModelSelection = { kind: "managed"; language: ModelLanguage } | { kind: "custom"; path: string };
 
 export type ModelSource = { kind: "managed"; language: ModelLanguage } | { kind: "custom" };
+
+export type ModelStatusSnapshot = ModelStatusSnapshot_Serialize | ModelStatusSnapshot_Deserialize;
+
+export type ModelStatusSnapshot_Deserialize = {
+	cached_languages: CachedLanguageModel[],
+	active_progress?: ModelProgress | null,
+};
+
+export type ModelStatusSnapshot_Serialize = {
+	cached_languages: CachedLanguageModel[],
+	active_progress: ModelProgress | null,
+};
 
 export type OverlayAnchor = "top_left" | "top_center" | "top_right" | "middle_left" | "middle_center" | "middle_right" | "bottom_left" | "bottom_center" | "bottom_right";
 
@@ -406,8 +440,6 @@ export type SessionRequest = {
 export type SessionReset = {
 	revision: number,
 };
-
-export type SettingsApplyPhase = "downloading" | "loading" | "applying";
 
 export type SettingsError = {
 	kind: SettingsErrorKind,

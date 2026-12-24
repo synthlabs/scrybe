@@ -258,12 +258,51 @@ test("Settings defaults, drafts, models, audio devices and recovery", async ({
         null,
     );
 
-    // Switching to Russian stages a managed selection and applies cleanly.
+    // Switching to uncached Russian shows pending download card, live download+install progress in Model card, and generic footer status.
     await clickControl("#settings-model-ru");
     assert.equal(await editor("model.kind"), "managed");
     assert.equal(await editor("model.language"), "ru");
     assert.equal(await editor("dirty"), true);
+    assert(
+        await evaluate(
+            `document.querySelector('[data-model-status]')?.textContent.includes('Ready to download Russian')`,
+        ),
+    );
+    assert.equal(
+        await evaluate(`document.querySelector('[data-model-cached-badge]')`),
+        null,
+    );
+    await evaluate(`window.deferApply=true`);
     await clickControl("#settings-apply");
+    await until(
+        () => evaluate('typeof window.finishApply === "function"'),
+        "Russian apply did not defer",
+    );
+    assert(
+        await evaluate(
+            `document.querySelector('[data-model-progress]')?.getAttribute('data-stage') === 'downloading'`,
+        ),
+    );
+    assert(
+        await evaluate(
+            `document.querySelector('[data-model-progress-readout]')?.textContent.includes('42%') && document.querySelector('[data-model-progress-readout]')?.textContent.includes('18.4 / 44.0 MB')`,
+        ),
+    );
+    // Wait past ApplyStatus's 300ms spinner delay and verify footer stays generic ("Applying settings…").
+    await delay(350);
+    assert(
+        await evaluate(
+            `document.querySelector('[data-apply-status-label]')?.textContent.includes('Applying settings')`,
+        ),
+    );
+    assert(
+        !(await evaluate(
+            `document.querySelector('[data-apply-status-label]')?.textContent.includes('Downloading')`,
+        )),
+    );
+    await evaluate(
+        `window.finishApply();window.deferApply=false;window.finishApply=null`,
+    );
     await until(() => editor("busy === false"), "Russian apply did not finish");
     assert.equal(await applied("model_source.kind"), "managed");
     assert.equal(await applied("model_source.language"), "ru");
@@ -271,6 +310,40 @@ test("Settings defaults, drafts, models, audio devices and recovery", async ({
         await evaluate(
             `document.querySelector('[data-settings-active-model]')?.textContent.includes('T-One')`,
         ),
+    );
+
+    // Selecting already-cached English shows the local cache badge before Apply.
+    await clickControl("#settings-model-en");
+    assert(
+        await evaluate(
+            `document.querySelector('[data-model-cached-badge]')?.textContent.includes('Downloaded')`,
+        ),
+    );
+    await clickControl("#settings-discard");
+
+    // Startup download progress renders directly in the Model card when active.
+    await evaluate(
+        `window.sendFixtureEvent('model_progress',{origin:'startup',target:{kind:'managed',language:'ru'},stage:'installing',model_name:'T-One Russian CTC',downloaded_bytes:65,total_bytes:100,completed_files:2,total_files:3})`,
+    );
+    await until(
+        () =>
+            evaluate(
+                `document.querySelector('[data-model-progress]')?.getAttribute('data-stage') === 'installing'`,
+            ),
+        "Startup install progress did not render",
+    );
+    assert(
+        await evaluate(
+            `document.querySelector('[data-model-progress-readout]')?.textContent.includes('65%')`,
+        ),
+    );
+    await evaluate(`window.sendFixtureEvent('model_progress', null)`);
+    await until(
+        () =>
+            evaluate(
+                `document.querySelector('[data-model-progress]') === null`,
+            ),
+        "Startup progress did not clear",
     );
 
     // Switching to Custom reveals folder picker and requires choosing a folder before enabling Apply.
@@ -289,14 +362,32 @@ test("Settings defaults, drafts, models, audio devices and recovery", async ({
     await editor(
         "edit({...window.settingsModule.settings_editor.values,segmentation:{...window.settingsModule.settings_editor.values.segmentation,pause_ms:1400}})",
     );
-    await evaluate(`window.fixtureFailure='apply_settings'`);
+    // Model load error renders inside the Model card (not duplicated in the settings footer).
+    await evaluate(
+        `window.fixtureFailure='apply_settings';window.fixtureErrorKind='model_load'`,
+    );
     await clickControl("#settings-apply");
     await until(() => editor("busy === false"), "Failed apply did not finish");
     assert.equal(await editor("dirty"), true);
     assert.equal(await applied("segmentation.pause_ms"), 700);
     assert.equal(await applied("model_source.kind"), "managed");
+    assert(await evaluate(`!!document.querySelector('[data-model-error]')`));
+    assert.equal(
+        await evaluate(`document.querySelector('[data-settings-error]')`),
+        null,
+    );
+    // Non-model error renders in the settings footer (not in the Model card).
+    await evaluate(`window.fixtureErrorKind='save'`);
+    await clickControl("#settings-apply");
+    await until(() => editor("busy === false"), "Save failure did not finish");
     assert(await evaluate(`!!document.querySelector('[data-settings-error]')`));
-    await evaluate(`window.fixtureFailure=null;window.deferApply=true`);
+    assert.equal(
+        await evaluate(`document.querySelector('[data-model-error]')`),
+        null,
+    );
+    await evaluate(
+        `window.fixtureFailure=null;window.fixtureErrorKind=null;window.deferApply=true`,
+    );
     await clickControl("#settings-apply");
     await until(
         () => evaluate('typeof window.finishApply === "function"'),

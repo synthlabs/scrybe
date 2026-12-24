@@ -14,6 +14,7 @@
     import * as ToggleGroup from "$lib/components/ui/toggle-group/index.ts";
     import Disclosure from "$lib/components/overlay/disclosure.svelte";
     import ToggleField from "$lib/components/settings/toggle-field.svelte";
+    import ModelStatusCard from "$lib/components/settings/model-status-card.svelte";
     import ApplyStatus from "$lib/components/console/apply-status.svelte";
     import { CheckTrace, IconMorph, IconMorphLayer } from "$utils/motion";
     import { Panel } from "$lib/components/ui/panel/index.ts";
@@ -41,12 +42,12 @@
         settingsValues,
         type SegmentationPresetId,
     } from "$lib/settings/values.js";
+    import { deriveModelCardState } from "$lib/settings/model-status";
     import { showActionError } from "$lib/home-errors";
     import { m as msgs } from "$lib/paraglide/messages";
     import Search from "@lucide/svelte/icons/search";
     import X from "@lucide/svelte/icons/x";
     import Copy from "@lucide/svelte/icons/copy";
-    import Folder from "@lucide/svelte/icons/folder";
     import LoaderCircle from "@lucide/svelte/icons/loader-circle";
     import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
 
@@ -75,8 +76,17 @@
               ? app_state.obj.model_path
               : "",
     );
-    const custom_needs_folder = $derived(
-        active_mode === "custom" && !displayed_path,
+    const model_card_state = $derived(
+        deriveModelCardState({
+            activeMode: active_mode,
+            savedMode: saved_mode,
+            draftModel: editor.model,
+            savedModelPath: app_state.obj.model_path,
+            runtime,
+            activeProgress: editor.model_progress,
+            cachedLanguages: editor.cached_languages,
+            applyError: editor.error,
+        }),
     );
     const missing_device = $derived(
         !devices_loading &&
@@ -258,6 +268,8 @@
     onMount(() => {
         disposed = false;
         void loadDevices();
+        void editor.syncModelStatus();
+        const disconnectModelProgress = editor.connectModelProgress();
         const refresh = () => {
             if (!document.hidden) void loadDevices(true);
         };
@@ -266,6 +278,7 @@
         document.addEventListener("visibilitychange", refresh);
         return () => {
             disposed = true;
+            disconnectModelProgress();
             clearTimeout(copy_timer);
             clearInterval(timer);
             window.removeEventListener("focus", refresh);
@@ -369,9 +382,26 @@
             editor.selectModelMode(next);
         }
     }
-    async function retryManagedModel(language: "en" | "ru") {
-        editor.chooseModel({ kind: "managed", language });
-        await editor.apply();
+    async function retryModel() {
+        if (model_card_state.kind !== "error") return;
+        if (model_card_state.source === "apply") {
+            await editor.apply();
+            return;
+        }
+        if (active_mode === "en" || active_mode === "ru") {
+            editor.chooseModel({ kind: "managed", language: active_mode });
+            await editor.apply();
+        } else if (displayed_path) {
+            editor.chooseModel({ kind: "custom", path: displayed_path });
+            await editor.apply();
+        }
+    }
+    function reportModelError() {
+        if (editor.model_error) {
+            openErrorReport(editor.error_report);
+        } else {
+            openErrorReport();
+        }
     }
     async function copyPath() {
         try {
@@ -821,111 +851,21 @@
                             </ToggleGroup.Item>
                         {/each}
                     </ToggleGroup.Root>
-                    {#if active_mode === "en" || active_mode === "ru"}
-                        <p class="text-muted-foreground text-sm leading-5">
-                            {msgs.settings_model_managed_desc()}
-                        </p>
-                        {#if active_mode === saved_mode}
-                            <div
-                                class="flex flex-wrap items-center justify-between gap-3"
-                            >
-                                <div class="min-w-0">
-                                    <p
-                                        class="text-muted-foreground mb-1 text-xs"
-                                    >
-                                        {msgs.settings_current_model()}
-                                    </p>
-                                    <p
-                                        class="text-sm font-medium break-words"
-                                        data-settings-active-model
-                                    >
-                                        {managed_model_label}
-                                    </p>
-                                    {#if runtime.status === "ready" && runtime.model_version}
-                                        <p
-                                            class="text-muted-foreground mt-0.5 font-mono text-xs"
-                                            data-settings-active-model-version
-                                        >
-                                            {msgs.settings_model_version({
-                                                version: runtime.model_version,
-                                            })}
-                                        </p>
-                                    {/if}
-                                </div>
-                                {#if runtime.status === "unavailable"}
-                                    <Button
-                                        id="settings-retry-model"
-                                        variant="outline"
-                                        size="sm"
-                                        {disabled}
-                                        onclick={() =>
-                                            retryManagedModel(active_mode)}
-                                    >
-                                        {msgs.settings_retry()}
-                                    </Button>
-                                {/if}
-                            </div>
-                        {/if}
-                        {#if editor.model?.kind === "managed"}
-                            <p
-                                class="border-border bg-background rounded-md border p-3 text-sm leading-5"
-                                role="status"
-                                data-settings-pending-model
-                            >
-                                {msgs.settings_pending_language({
-                                    language:
-                                        editor.model.language === "ru"
-                                            ? msgs.settings_model_option_russian()
-                                            : msgs.settings_model_option_english(),
-                                })}
-                            </p>
-                        {/if}
-                    {:else}
-                        <div
-                            class="flex flex-wrap items-center justify-between gap-3"
-                        >
-                            <div class="min-w-0">
-                                <p class="text-muted-foreground mb-1 text-xs">
-                                    {msgs.settings_current_model()}
-                                </p>
-                                <p class="text-sm font-medium break-words">
-                                    {custom_model_label}
-                                </p>
-                            </div>
-                            <Button
-                                id="settings-choose-file"
-                                variant="outline"
-                                size="sm"
-                                {disabled}
-                                onclick={chooseModelDirectory}
-                            >
-                                <Folder
-                                    class="size-4"
-                                />{msgs.settings_model_choose_file()}
-                            </Button>
-                        </div>
-                        <p class="text-muted-foreground text-sm leading-5">
-                            {msgs.settings_custom_desc()}
-                        </p>
-                        {#if editor.model?.kind === "custom"}
-                            <p
-                                class="border-border bg-background rounded-md border p-3 text-sm leading-5"
-                                role="status"
-                                data-settings-pending-model
-                            >
-                                {msgs.settings_pending_file({
-                                    file: modelFilename(editor.model.path),
-                                })}
-                            </p>
-                        {:else if custom_needs_folder}
-                            <p
-                                class="border-border bg-background text-muted-foreground rounded-md border p-3 text-sm leading-5"
-                                role="status"
-                                data-settings-custom-hint
-                            >
-                                {msgs.settings_custom_choose_first()}
-                            </p>
-                        {/if}
+                    <p class="text-muted-foreground text-sm leading-5">
+                        {active_mode === "custom"
+                            ? msgs.settings_custom_desc()
+                            : msgs.settings_model_managed_desc()}
+                    </p>
+                    <ModelStatusCard
+                        state={model_card_state}
+                        mode={active_mode}
+                        {disabled}
+                        retryBlocked={editor.requires_stop}
+                        onChooseFolder={chooseModelDirectory}
+                        onRetry={retryModel}
+                        onReportError={reportModelError}
+                    />
+                    {#if active_mode === "custom"}
                         <div
                             class="flex flex-wrap items-center justify-between gap-3"
                         >
@@ -1004,9 +944,9 @@
         class="settings-footer border-border bg-background bottom-0 z-20 border-t py-3"
     >
         <div class="grid min-w-0 gap-3">
-            {#if editor.error || editor.requires_stop}
+            {#if editor.has_footer_error || editor.requires_stop}
                 <div class="mx-auto grid w-full max-w-3xl min-w-0 gap-3 px-4">
-                    {#if editor.error}
+                    {#if editor.has_footer_error && editor.error}
                         <div
                             class="grid grid-cols-1 gap-2 text-sm"
                             data-settings-error
@@ -1072,11 +1012,7 @@
                         applySequence={editor.applySequence}
                         result={editor.lastResult}
                         dirtyLabel={msgs.settings_pending()}
-                        workingLabel={editor.phase === "downloading"
-                            ? msgs.settings_downloading()
-                            : editor.phase === "loading"
-                              ? msgs.settings_loading_model()
-                              : msgs.settings_applying()}
+                        workingLabel={msgs.settings_applying()}
                         appliedLabel={msgs.settings_applied()}
                         errorLabel={msgs.apply_status_error()}
                     />
