@@ -10,6 +10,15 @@ const { values } = parseArgs({
 });
 const server = await createServer({
     cacheDir: "target/test-results/vite-cache",
+    plugins: [
+        {
+            name: "scrybe-disable-watch",
+            enforce: "post",
+            configResolved(config) {
+                config.server.watch = null;
+            },
+        },
+    ],
     server: {
         host: values.host,
         port: Number(values.port),

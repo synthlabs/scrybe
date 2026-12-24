@@ -31,6 +31,13 @@ const server = await createServer({
     },
     plugins: [
         {
+            name: "scrybe-disable-watch",
+            enforce: "post",
+            configResolved(config) {
+                config.server.watch = null;
+            },
+        },
+        {
             name: "scrybe-test-probe",
             enforce: "pre",
             configureServer(server) {
