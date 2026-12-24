@@ -6,6 +6,10 @@ Chromium, then the internal hook. A failure stops the sequence.
 
 `pnpm verify` runs frontend checks/build, `pnpm test`, full workspace Rust formatting,
 and root/shared diff checks. `make test` and `make verify` delegate to these commands.
+`make ci` runs the full local CI sequence in order (stopping at the first failure):
+`pnpm install --frozen-lockfile`, `uv sync --locked --group test`, `pnpm verify`,
+`cargo build --locked -p scrybe_core --features asr-runtime --bin transcribe_fixture`,
+and `pnpm tauri build --no-bundle -- --locked`.
 The reusable validation workflow runs the `pnpm verify` steps on Linux, macOS, and
 Windows with Node 26 and Python 3.15. Chromium runs only on Linux, and mocked packaging
 skips macOS. All three platforms run the full Rust and internal hook tests.

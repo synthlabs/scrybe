@@ -25,21 +25,22 @@ Currently most programs available to add subtitles to your own broadcasts requir
 
 With GNU Make and `toke` available on `PATH`, these optional shortcuts cover common workflows:
 
-| Command                 | Description                                                               |
-| ----------------------- | ------------------------------------------------------------------------- |
-| `make dev`              | Run the desktop app in development mode.                                  |
-| `make dev-internal`     | Run with the internal frontend and Rust checkout enabled.                 |
-| `make build`            | Build the production desktop application.                                 |
-| `make build-internal`   | Build with the internal frontend and Rust checkout enabled.               |
-| `make install`          | Build and install the production desktop application.                     |
-| `make install-internal` | Build and install with the internal checkout enabled.                     |
-| `make check`            | Run frontend and Rust checks.                                             |
-| `make format`           | Format tracked Scrybe source, tests, scripts, docs, and configuration.    |
-| `make patch`            | Prepare and commit a local patch release without pushing.                 |
-| `make test`             | Run the sequential portable test suites.                                  |
-| `make verify`           | Check/build the frontend, run tests, and check Rust formatting and diffs. |
-| `make test-packaging`   | Run packaging integration and installer tests.                            |
-| `make test-inference`   | Run inference checks with explicit local model inputs.                    |
+| Command                 | Description                                                                                                                  |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `make dev`              | Run the desktop app in development mode.                                                                                     |
+| `make dev-internal`     | Run with the internal frontend and Rust checkout enabled.                                                                    |
+| `make build`            | Build the production desktop application.                                                                                    |
+| `make build-internal`   | Build with the internal frontend and Rust checkout enabled.                                                                  |
+| `make install`          | Build and install the production desktop application.                                                                        |
+| `make install-internal` | Build and install with the internal checkout enabled.                                                                        |
+| `make check`            | Run frontend and Rust checks.                                                                                                |
+| `make format`           | Format tracked Scrybe source, tests, scripts, docs, and configuration.                                                       |
+| `make patch`            | Prepare and commit a local patch release without pushing.                                                                    |
+| `make test`             | Run the sequential portable test suites.                                                                                     |
+| `make verify`           | Check/build the frontend, run tests, and check Rust formatting and diffs.                                                    |
+| `make ci`               | Run the local CI sequence: locked JS/Python install, `verify`, `transcribe_fixture` build, and unbundled locked Tauri build. |
+| `make test-packaging`   | Run packaging integration and installer tests.                                                                               |
+| `make test-inference`   | Run inference checks with explicit local model inputs.                                                                       |
 
 Use `pnpm test` and `pnpm verify` directly without Make or `toke`.
 See [the test guide](tests/README.md) for setup, focused commands, and specialized suites.

@@ -3,6 +3,7 @@
 TOKE ?= toke
 PNPM ?= pnpm
 CARGO ?= cargo
+UV ?= uv
 NODE ?= node
 POWERSHELL ?= powershell
 
@@ -89,6 +90,14 @@ test:
 
 verify:
 	$(TOKE) -v $(PNPM) verify
+
+.PHONY: ci
+ci:
+	$(TOKE) -v $(PNPM) install --frozen-lockfile
+	$(TOKE) -v $(UV) sync --locked --group test
+	$(TOKE) -v $(PNPM) verify
+	$(TOKE) -v $(CARGO) build --locked -p scrybe_core --features asr-runtime --bin transcribe_fixture
+	$(TOKE) -v $(PNPM) tauri build --no-bundle -- --locked
 
 .PHONY: test-packaging
 test-packaging:
