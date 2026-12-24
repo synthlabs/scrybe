@@ -22,6 +22,7 @@
     import { showActionError } from "$lib/home-errors";
     import StatusPill from "$lib/components/header/status-pill.svelte";
     import PlayPauseButton from "$lib/components/header/play-pause-button.svelte";
+    import MobileSidebarTrigger from "$lib/components/header/mobile-sidebar-trigger.svelte";
     import OverlayTestNotice from "$lib/components/overlay/test-notice.svelte";
     import TranslationStatusBanner from "$lib/components/translation/status-banner.svelte";
     import RuntimeDependencyNotice from "$lib/components/runtime-dependency-notice.svelte";
@@ -168,17 +169,18 @@
     open={app_state.obj.sidebar_open}
     onOpenChange={set_sidebar_open}
     controlledOpen
-    style="--sidebar-width: 11.25rem"
+    style="--sidebar-width: 12.5rem"
 >
-    <AppSidebar {navMain} collapsible="icon" />
+    <AppSidebar
+        {navMain}
+        collapsible="icon"
+        triggerDisabled={!app_state.ready}
+    />
     <Sidebar.Inset class="h-svh min-h-0 overflow-hidden">
         <header
             class="bg-background sticky top-0 z-40 flex min-h-12 shrink-0 flex-wrap items-center gap-3 border-b px-3 py-2"
         >
-            <Sidebar.Trigger
-                class="text-muted-foreground"
-                disabled={!app_state.ready}
-            />
+            <MobileSidebarTrigger disabled={!app_state.ready} />
             <div class="flex grow"></div>
             <StatusPill />
             <PlayPauseButton />

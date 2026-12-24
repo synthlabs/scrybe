@@ -223,6 +223,28 @@ test("Overlay drafts, apply/discard, expiry and browser-source captions", async 
         "Overlay navigation failed",
     );
     assert.equal(
+        await evaluate(
+            `document.querySelector('[data-sidebar="header"] h1').textContent.trim()`,
+        ),
+        "Overlay",
+    );
+    assert.equal(
+        await evaluate(`Boolean(document.querySelector('.page-heading'))`),
+        false,
+    );
+    assert.equal(
+        await evaluate(
+            `Boolean(document.querySelector('footer .footer-utility-actions #overlay-copy-url') && document.querySelector('footer .footer-utility-actions #overlay-setup'))`,
+        ),
+        true,
+    );
+    assert.equal(
+        await evaluate(
+            `document.querySelector('footer .footer-commit-actions #overlay-reset')?.getAttribute('aria-label')`,
+        ),
+        "Reset to Default",
+    );
+    assert.equal(
         await evaluate("window.editorModule.overlay_editor.dirty"),
         true,
     );

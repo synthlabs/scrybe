@@ -42,11 +42,11 @@
                 alt=""
                 class="scrybe-logo mb-5 size-12"
             />
-            <h1
+            <h2
                 class="text-foreground text-xl font-semibold tracking-[-0.02em]"
             >
                 {msgs.home_empty_title()}
-            </h1>
+            </h2>
             <p class="text-muted-foreground mt-2 text-sm leading-6">
                 {msgs.home_empty_body()}
             </p>

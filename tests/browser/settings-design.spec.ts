@@ -416,6 +416,18 @@ test("Settings defaults, drafts, models, audio devices and recovery", async ({
         'edit({...window.settingsModule.settings_editor.values,current_device:{id:"mic-0",name:"Studio Microphone"},segmentation:{...window.settingsModule.settings_editor.values.segmentation,pause_ms:2200}})',
     );
     await editor('chooseModel({kind:"custom",path:"/models/nemotron-80ms"})');
+    assert.equal(
+        await evaluate(
+            `document.querySelector('[data-sidebar="header"] h1').textContent.trim()`,
+        ),
+        "Settings",
+    );
+    assert.equal(
+        await evaluate(
+            `document.querySelector('.settings-footer .footer-commit-actions #settings-reset')?.getAttribute('aria-label')`,
+        ),
+        "Reset Advanced Settings",
+    );
     await clickControl("#settings-reset");
     assert.equal(await editor("values.current_device.id"), "mic-0");
     assert.equal(await editor("model.path"), "/models/nemotron-80ms");

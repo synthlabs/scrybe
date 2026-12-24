@@ -8,6 +8,7 @@
     } from "@synthlabs/i18n/svelte";
     import * as paraglideRuntime from "$lib/paraglide/runtime";
     import { m as msgs } from "$lib/paraglide/messages";
+    import { isActiveNavPath } from "$lib/navigation";
     import { page } from "$app/state";
     import LifeBuoy from "@lucide/svelte/icons/life-buoy";
     import * as Tooltip from "$lib/components/ui/tooltip/index.ts";
@@ -23,12 +24,14 @@
         side?: "left" | "right";
         variant?: "sidebar" | "floating" | "inset";
         collapsible?: "offcanvas" | "icon" | "none";
+        triggerDisabled?: boolean;
     }
 
     let {
         ref = $bindable(null),
         navMain,
         variant,
+        triggerDisabled = false,
         ...restProps
     }: Props = $props();
 
@@ -37,6 +40,16 @@
     let desktopCollapsed = $derived(
         !sidebar.isMobile && sidebar.state === "collapsed",
     );
+    let activeRouteTitle = $derived.by(() => {
+        const matched = navMain.find((item) =>
+            isActiveNavPath(page.url.pathname, item.url),
+        );
+        if (matched) return matched.title;
+        if (isActiveNavPath(page.url.pathname, "/about")) {
+            return msgs.sidebar_about();
+        }
+        return msgs.sidebar_home();
+    });
     const localeLabels: Record<string, string> = {
         en: msgs.locale_label_en(),
         ru: msgs.locale_label_ru(),
@@ -44,23 +57,22 @@
 </script>
 
 <Sidebar.Root bind:ref {variant} panelClass="bg-card" {...restProps}>
-    <Sidebar.Header class="h-12 shrink-0 justify-center p-0">
-        <a
-            href="/"
-            class="focus-visible:ring-sidebar-ring focus-visible:ring-offset-sidebar flex min-h-8 w-full items-center gap-2 overflow-hidden rounded-md px-3 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
-            aria-label="Scrybe"
+    <Sidebar.Header class="h-12 shrink-0 flex-row items-center gap-0 px-2 py-0">
+        <div
+            class="min-w-0 flex-1 overflow-hidden pr-2 pl-1 opacity-100 transition-[opacity,padding] duration-(--scrybe-duration-standard) ease-linear group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:opacity-0"
         >
-            <img
-                src="/scrybe-logo.png"
-                alt=""
-                class="scrybe-logo size-6 shrink-0"
-            />
-            <span
-                class="text-foreground block max-w-32 overflow-hidden text-(length:--scrybe-text-wordmark) font-semibold tracking-[0.08em] whitespace-nowrap opacity-100 transition-[max-width,opacity] duration-(--scrybe-duration-standard) ease-linear group-data-[collapsible=icon]:max-w-0 group-data-[collapsible=icon]:opacity-0"
+            <h1
+                data-sidebar="route-heading"
+                title={activeRouteTitle}
+                class="text-foreground truncate text-sm font-semibold tracking-[-0.01em] whitespace-nowrap"
             >
-                SCRYBE
-            </span>
-        </a>
+                {activeRouteTitle}
+            </h1>
+        </div>
+        <Sidebar.Trigger
+            class="text-muted-foreground shrink-0"
+            disabled={triggerDisabled}
+        />
     </Sidebar.Header>
     <Sidebar.Content class="px-1">
         <NavMain items={navMain} />

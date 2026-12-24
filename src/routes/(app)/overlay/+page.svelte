@@ -1,6 +1,7 @@
 <script lang="ts">
     import { onMount, untrack } from "svelte";
     import { Button } from "$lib/components/ui/button/index.ts";
+    import * as Tooltip from "$lib/components/ui/tooltip/index.ts";
     import AdvancedControls from "$lib/components/overlay/advanced-controls.svelte";
     import OverlayCanvas from "$lib/components/overlay/overlay-canvas.svelte";
     import PreviewCanvas from "$lib/components/overlay/preview-canvas.svelte";
@@ -140,38 +141,6 @@
 
 <div class="overlay-page" data-overlay-editor>
     <div class="overlay-workspace">
-        <div class="page-heading text-muted-foreground">
-            <h1>{msgs.overlay_heading()}</h1>
-            <div class="flex flex-wrap gap-2">
-                <Button
-                    variant="outline"
-                    size="sm"
-                    onclick={copyUrl}
-                    aria-live="polite"
-                >
-                    <IconMorph class="size-4">
-                        <IconMorphLayer active={copied} class="text-scrybe">
-                            <CheckTrace active={copied} class="size-4" />
-                        </IconMorphLayer>
-                        <IconMorphLayer active={!copied}>
-                            <Copy class="size-4" />
-                        </IconMorphLayer>
-                    </IconMorph>
-                    {copied
-                        ? msgs.overlay_url_copied()
-                        : msgs.overlay_copy_url()}
-                </Button>
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    id="overlay-setup"
-                    onclick={() => (setup_open = true)}
-                >
-                    {msgs.overlay_setup()}
-                </Button>
-            </div>
-        </div>
-
         {#if !app_state.ready}
             <p role="status" class="text-muted-foreground text-sm">
                 {msgs.overlay_loading()}
@@ -227,19 +196,37 @@
         class:sticky={footer_height < window_height * 0.4}
     >
         <div class="footer-actions">
-            <Button
-                id="overlay-reset"
-                variant="ghost"
-                size="sm"
-                class="max-w-full"
-                {disabled}
-                onclick={reset}
-            >
-                <RotateCcw class="size-4" aria-hidden="true" />
-                <span class="min-w-0 wrap-anywhere">
-                    {msgs.overlay_reset_default()}
-                </span>
-            </Button>
+            <div class="footer-utility-actions">
+                <Button
+                    id="overlay-copy-url"
+                    variant="ghost"
+                    size="sm"
+                    class="text-muted-foreground hover:text-foreground px-2"
+                    onclick={copyUrl}
+                    aria-live="polite"
+                >
+                    <IconMorph class="size-4">
+                        <IconMorphLayer active={copied} class="text-scrybe">
+                            <CheckTrace active={copied} class="size-4" />
+                        </IconMorphLayer>
+                        <IconMorphLayer active={!copied}>
+                            <Copy class="size-4" />
+                        </IconMorphLayer>
+                    </IconMorph>
+                    {copied
+                        ? msgs.overlay_url_copied()
+                        : msgs.overlay_copy_url()}
+                </Button>
+                <Button
+                    id="overlay-setup"
+                    variant="ghost"
+                    size="sm"
+                    class="text-muted-foreground hover:text-foreground px-2"
+                    onclick={() => (setup_open = true)}
+                >
+                    {msgs.overlay_setup()}
+                </Button>
+            </div>
             <div class="footer-commit-actions">
                 <ApplyStatus
                     class="footer-status"
@@ -254,6 +241,27 @@
                     appliedLabel={msgs.overlay_applied()}
                     errorLabel={msgs.apply_status_error()}
                 />
+                <Tooltip.Root>
+                    <Tooltip.Trigger>
+                        {#snippet child({ props })}
+                            <Button
+                                {...props}
+                                id="overlay-reset"
+                                variant="ghost"
+                                size="icon"
+                                class="text-muted-foreground hover:text-foreground size-8 shrink-0"
+                                aria-label={msgs.overlay_reset_default()}
+                                {disabled}
+                                onclick={reset}
+                            >
+                                <RotateCcw class="size-4" aria-hidden="true" />
+                            </Button>
+                        {/snippet}
+                    </Tooltip.Trigger>
+                    <Tooltip.Content side="top">
+                        {msgs.overlay_reset_default()}
+                    </Tooltip.Content>
+                </Tooltip.Root>
                 <Button
                     id="overlay-discard"
                     variant="ghost"
@@ -311,18 +319,6 @@
         margin: 0 auto;
         padding: 1.5rem;
     }
-    .page-heading {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        flex-wrap: wrap;
-        gap: 1rem;
-        margin-bottom: 1.25rem;
-    }
-    h1 {
-        font-size: 1.25rem;
-        font-weight: 600;
-    }
     .apply-bar {
         container: footer / inline-size;
         flex-shrink: 0;
@@ -339,7 +335,13 @@
         flex-wrap: wrap;
         align-items: center;
         gap: 0.75rem;
-        padding: 0 1rem;
+        padding: 0 0.75rem;
+    }
+    .footer-utility-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.25rem;
     }
     .footer-commit-actions {
         display: flex;
@@ -355,14 +357,10 @@
             grid-template-columns: minmax(0, 1fr);
         }
         .footer-commit-actions {
-            display: contents;
+            margin-left: 0;
         }
         .footer-actions :global(.footer-status) {
-            grid-row: 1;
-        }
-        .footer-actions :global(button) {
             width: 100%;
-            min-width: 0;
         }
     }
     @media (max-width: 32rem) {

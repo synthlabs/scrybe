@@ -12,6 +12,7 @@
     import { Slider } from "$lib/components/ui/slider/index.ts";
     import * as Select from "$lib/components/ui/select/index.ts";
     import * as ToggleGroup from "$lib/components/ui/toggle-group/index.ts";
+    import * as Tooltip from "$lib/components/ui/tooltip/index.ts";
     import Disclosure from "$lib/components/overlay/disclosure.svelte";
     import ToggleField from "$lib/components/settings/toggle-field.svelte";
     import ModelStatusCard from "$lib/components/settings/model-status-card.svelte";
@@ -473,13 +474,10 @@
     data-settings-editor
 >
     <div class="mx-auto w-full max-w-3xl flex-1 px-4 pt-6 pb-8 sm:px-6">
-        <div class="mb-8 flex flex-wrap items-start justify-between gap-4">
-            <div>
-                <h1 class="text-xl font-semibold">{msgs.sidebar_settings()}</h1>
-                <p class="text-muted-foreground mt-2 text-sm leading-5">
-                    {msgs.settings_subtitle()}
-                </p>
-            </div>
+        <div class="mb-6 flex flex-wrap items-center justify-between gap-4">
+            <p class="text-muted-foreground text-sm leading-5">
+                {msgs.settings_subtitle()}
+            </p>
             <div class="relative w-full sm:w-64">
                 <Search
                     class="text-muted-foreground pointer-events-none absolute top-2.5 left-3 size-4"
@@ -1047,20 +1045,6 @@
                 </div>
             {/if}
             <div class="footer-actions">
-                <Button
-                    id="settings-reset"
-                    variant="ghost"
-                    size="sm"
-                    class="max-w-full"
-                    {disabled}
-                    onclick={() => editor.reset()}
-                >
-                    <RotateCcw class="size-4" aria-hidden="true" /><span
-                        class="min-w-0 wrap-anywhere"
-                    >
-                        {msgs.settings_reset_advanced()}
-                    </span>
-                </Button>
                 <div class="footer-commit-actions">
                     <ApplyStatus
                         class="footer-status"
@@ -1075,6 +1059,30 @@
                         appliedLabel={msgs.settings_applied()}
                         errorLabel={msgs.apply_status_error()}
                     />
+                    <Tooltip.Root>
+                        <Tooltip.Trigger>
+                            {#snippet child({ props })}
+                                <Button
+                                    {...props}
+                                    id="settings-reset"
+                                    variant="ghost"
+                                    size="icon"
+                                    class="text-muted-foreground hover:text-foreground size-8 shrink-0"
+                                    aria-label={msgs.settings_reset_advanced()}
+                                    {disabled}
+                                    onclick={() => editor.reset()}
+                                >
+                                    <RotateCcw
+                                        class="size-4"
+                                        aria-hidden="true"
+                                    />
+                                </Button>
+                            {/snippet}
+                        </Tooltip.Trigger>
+                        <Tooltip.Content side="top">
+                            {msgs.settings_reset_advanced()}
+                        </Tooltip.Content>
+                    </Tooltip.Root>
                     <Button
                         id="settings-discard"
                         variant="ghost"
@@ -1133,14 +1141,10 @@
             grid-template-columns: minmax(0, 1fr);
         }
         .footer-commit-actions {
-            display: contents;
+            margin-left: 0;
         }
         .footer-actions :global(.footer-status) {
-            grid-row: 1;
-        }
-        .footer-actions :global(button) {
             width: 100%;
-            min-width: 0;
         }
     }
 </style>

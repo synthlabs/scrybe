@@ -1023,9 +1023,29 @@ test("Home caption workflow, navigation, responsive Details and recovery", async
     );
     assert.equal(
         await evaluate(
-            `document.querySelector('[data-sidebar="header"] a span').textContent.trim()`,
+            `document.querySelector('[data-sidebar="header"] h1').textContent.trim()`,
         ),
-        "SCRYBE",
+        "Live captions",
+    );
+    assert.equal(
+        await evaluate(`(() => {
+            const heading = document.querySelector('[data-sidebar="header"] h1');
+            return heading.scrollWidth <= heading.clientWidth + 1;
+        })()`),
+        true,
+        "English sidebar route heading fits without clipping",
+    );
+    assert.equal(
+        await evaluate(
+            `document.querySelectorAll('[data-sidebar="trigger"]').length`,
+        ),
+        1,
+    );
+    assert.equal(
+        await evaluate(
+            `Boolean(document.querySelector('[data-sidebar="header"] [data-sidebar="trigger"]'))`,
+        ),
+        true,
     );
 
     await contrastReport("empty");
@@ -1314,6 +1334,20 @@ test("Home caption workflow, navigation, responsive Details and recovery", async
         features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
     });
     await sidebarTransitions("ru");
+    assert.equal(
+        await evaluate(
+            `document.querySelector('[data-sidebar="header"] h1').textContent.trim()`,
+        ),
+        "Живые субтитры",
+    );
+    assert.equal(
+        await evaluate(`(() => {
+            const heading = document.querySelector('[data-sidebar="header"] h1');
+            return heading.scrollWidth <= heading.clientWidth + 1;
+        })()`),
+        true,
+        "Russian sidebar route heading fits on one line without clipping",
+    );
 
     await evaluate(`document.documentElement.style.fontSize = '32px'`);
     await sidebarTransitions("ru-enlarged");
