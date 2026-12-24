@@ -102,7 +102,7 @@ default-run = "scrybe"
 description = "A Tauri App"
 edition = "2021"
 name = "scrybe"
-version = "0.2.18"
+version = "0.2.19"
 
 [target]
 [target."cfg(target_os = \"macos\")"]

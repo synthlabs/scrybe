@@ -1,14 +1,18 @@
-[commit]: # '669862c53439d9afea619a40ac973bf106aeae81'
+[commit]: # 'd5c836f9365adf9caced42b865f8790f236c560e'
 
 Features:
 
+- (translation): add local firefox subtitle translation
+- (settings): move model download status and progress into model card
 
 Fixes:
 
-- (updater): deduplicate sonner to restore update notifications
+- (tests): disable vite watcher in browser test servers
+- (updater): canonicalize sonner paths on windows
 
 Misc:
 
+- (ui): match window chrome to sidebar and refine shell headers and footers
+- (ci): add make ci target
+- (updater): version bump 0.2.18
 - (overlay): simplify animations, split page components, and remove dead code
-- (updater): version bump 0.2.17
-- (format): normalize prettier formatting
