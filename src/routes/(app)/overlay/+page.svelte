@@ -30,6 +30,12 @@
     let copy_timer: ReturnType<typeof setTimeout>;
     const config = $derived(editor.config);
     const disabled = $derived(!app_state.ready || editor.busy);
+    const preview_secondary_text = $derived(
+        app_state.obj.translation.target_language !== null &&
+            app_state.obj.translation.overlay_mode === "bilingual_stacked"
+            ? msgs.overlay_test_translation_sample()
+            : "",
+    );
 
     $effect(() => {
         if (!app_state.ready) return;
@@ -181,12 +187,17 @@
                     <OverlayCanvas
                         {config}
                         text={editor.sample_text}
+                        secondary_text={preview_secondary_text}
                         onChange={edit}
                         {guides}
                         {disabled}
                     />
                 {:else}
-                    <PreviewCanvas {config} text={editor.sample_text} />
+                    <PreviewCanvas
+                        {config}
+                        text={editor.sample_text}
+                        secondary_text={preview_secondary_text}
+                    />
                 {/if}
             </PreviewFrame>
         </section>

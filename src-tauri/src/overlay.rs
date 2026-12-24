@@ -81,7 +81,6 @@ fn clear(store: &StateSyncer, ws: &WebsocketManager, id: &str) -> bool {
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn start_overlay_test(
     config: OverlayConfig,
     text: String,
@@ -115,7 +114,6 @@ pub fn start_overlay_test(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn update_overlay_test(
     id: String,
     revision: u64,
@@ -137,7 +135,6 @@ pub fn update_overlay_test(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn stop_overlay_test(
     id: String,
     state_syncer: State<'_, StateSyncer>,

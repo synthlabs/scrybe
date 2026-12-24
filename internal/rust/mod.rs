@@ -9,7 +9,6 @@ pub struct InternalBuildInfo {
 }
 
 #[tauri::command]
-#[specta::specta]
 fn internal_build_info(build_info: State<'_, InternalBuildInfo>) -> InternalBuildInfo {
     build_info.inner().clone()
 }

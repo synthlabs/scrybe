@@ -11,6 +11,7 @@
         "shell:default",
         "dialog:default",
         "inbound:default",
-        "internal:default"
+        "internal:default",
+        "translate:default"
     ]
 }

@@ -270,9 +270,7 @@
             aria-label={title}
             aria-valuemin={0}
             aria-valuemax={100}
-            aria-valuenow={card.indeterminate
-                ? undefined
-                : (card.percent ?? 0)}
+            aria-valuenow={card.indeterminate ? undefined : (card.percent ?? 0)}
             data-model-progress
             data-stage={card.stage}
             data-indeterminate={card.indeterminate ? "true" : "false"}
@@ -332,8 +330,8 @@
     }
 
     .model-progress-track[data-indeterminate="true"] .model-progress-fill {
-        animation: scrybe-model-indeterminate 1.4s
-            cubic-bezier(0.16, 1, 0.3, 1) infinite;
+        animation: scrybe-model-indeterminate 1.4s cubic-bezier(0.16, 1, 0.3, 1)
+            infinite;
     }
 
     @keyframes scrybe-model-spin {

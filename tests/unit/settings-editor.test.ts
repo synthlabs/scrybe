@@ -32,6 +32,11 @@ const defaults: SettingsValues = {
             rule3_min_utterance_length: 20.0,
         },
     },
+    translation: {
+        target_language: null,
+        overlay_mode: "bilingual_stacked",
+        timing_mode: "live_partials",
+    },
 };
 
 test("settings drafts isolate values and omit unrelated app preferences", () => {
@@ -76,12 +81,17 @@ test("audio device identities reconcile as a unit", () => {
         draft.current_device,
     );
 });
-test("reset restores advanced defaults but keeps the draft input", () => {
+test("reset restores advanced defaults but keeps the draft input and translation", () => {
     const draft = structuredClone(defaults);
     draft.current_device = { id: "mic", name: "Microphone" };
     draft.segmentation.pause_ms = 2200;
     draft.segmentation.break_on_sentences = false;
     draft.transcription_settings.num_threads = 8;
+    draft.translation = {
+        target_language: "rus",
+        overlay_mode: "translated_only",
+        timing_mode: "finalized_only",
+    };
     const next = resetAdvanced(draft, defaults);
     assert.deepEqual(next.current_device, draft.current_device);
     assert.deepEqual(next.segmentation, defaults.segmentation);
@@ -89,6 +99,7 @@ test("reset restores advanced defaults but keeps the draft input", () => {
         next.transcription_settings,
         defaults.transcription_settings,
     );
+    assert.deepEqual(next.translation, draft.translation);
     assert.equal(draft.segmentation.pause_ms, 2200);
 });
 test("segmentation presets match canonical values and fall back to custom", () => {

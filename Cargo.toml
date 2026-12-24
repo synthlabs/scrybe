@@ -8,4 +8,6 @@ exclude = [
     "utils/rust/inbound",
     "utils/rust/inbound-build",
     "utils/rust/synth-tauri-runtime",
+    "utils/rust/translate",
+    "utils/rust/translate-build",
 ]

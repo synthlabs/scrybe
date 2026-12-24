@@ -46,6 +46,7 @@ test("formatMegabytes and computeProgressPercent clamp and format cleanly", () =
 
 test("isModelErrorKind routes only download and model_load errors to the model card", () => {
     assert.equal(isModelErrorKind("download"), true);
+    assert.equal(isModelErrorKind("translation_download"), false);
     assert.equal(isModelErrorKind("model_load"), true);
     assert.equal(isModelErrorKind("model_busy"), false);
     assert.equal(isModelErrorKind("busy"), false);

@@ -340,6 +340,7 @@ test("Overlay drafts, apply/discard, expiry and browser-source captions", async 
     await evaluate("window.outputSocket.onopen()");
     assert.deepEqual(await evaluate("window.outputRequests.map(r => r.kind)"), [
         "get_appstate",
+        "get_internalstate",
         "get_overlay_test",
     ]);
     const send = (kind: string, data: unknown) =>

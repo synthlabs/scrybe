@@ -1,7 +1,9 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
 import {
+    SECONDARY_TEXT_ALPHA,
     captionOutline,
+    captionStackedLayout,
     captionTextLayout,
     enclosedTransparentPixels,
     wrapCanvasText,
@@ -210,4 +212,52 @@ test("enclosedTransparentPixels ignores gaps connected to the outside", () => {
         ),
         false,
     );
+});
+
+test("captionStackedLayout delegates to single primary block when secondary text is blank", () => {
+    const layout = captionStackedLayout({
+        primaryText: "caption",
+        secondaryText: "   ",
+        style: {
+            align: "center",
+            font_size: 32,
+            padding: "none",
+            stroke_width: 0,
+        },
+        width: 400,
+        measureText: (text) => monospaceMeasure(text),
+    });
+    assert.equal(layout.blocks.length, 1);
+    assert.equal(layout.blocks[0].role, "primary");
+    assert.equal(layout.blocks[0].alpha, 1);
+});
+
+test("captionStackedLayout places original primary on top and smaller muted secondary below", () => {
+    const layout = captionStackedLayout({
+        primaryText: "Original caption",
+        secondaryText: "Translated caption below",
+        style: {
+            align: "center",
+            font_size: 32,
+            padding: "normal",
+            stroke_width: 0,
+        },
+        width: 600,
+        measureText: (text, font) => ({
+            width: text.length * (font.includes("32px") ? 10 : 7),
+        }),
+    });
+    assert.equal(layout.blocks.length, 2);
+    const [primary, secondary] = layout.blocks;
+    assert.equal(primary.role, "primary");
+    assert.equal(primary.alpha, 1);
+    assert(primary.font.includes("32px"));
+    assert.equal(secondary.role, "secondary");
+    assert.equal(secondary.alpha, SECONDARY_TEXT_ALPHA);
+    assert(secondary.font.includes("23px"));
+    assert(
+        secondary.lines[0].y > primary.lines[0].y,
+        "secondary line must render below primary line",
+    );
+    assert(layout.height > secondary.lines[0].y);
 });

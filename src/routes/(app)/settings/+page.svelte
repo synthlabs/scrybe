@@ -15,6 +15,7 @@
     import Disclosure from "$lib/components/overlay/disclosure.svelte";
     import ToggleField from "$lib/components/settings/toggle-field.svelte";
     import ModelStatusCard from "$lib/components/settings/model-status-card.svelte";
+    import TranslationSection from "$lib/components/settings/translation-section.svelte";
     import ApplyStatus from "$lib/components/console/apply-status.svelte";
     import { CheckTrace, IconMorph, IconMorphLayer } from "$utils/motion";
     import { Panel } from "$lib/components/ui/panel/index.ts";
@@ -43,6 +44,7 @@
         type SegmentationPresetId,
     } from "$lib/settings/values.js";
     import { deriveModelCardState } from "$lib/settings/model-status";
+    import { deriveTranslationCardState } from "$lib/settings/translation-status";
     import { showActionError } from "$lib/home-errors";
     import { m as msgs } from "$lib/paraglide/messages";
     import Search from "@lucide/svelte/icons/search";
@@ -85,6 +87,18 @@
             runtime,
             activeProgress: editor.model_progress,
             cachedLanguages: editor.cached_languages,
+            applyError: editor.error,
+        }),
+    );
+    const translation_card_state = $derived(
+        deriveTranslationCardState({
+            activeAsrMode: active_mode,
+            savedAsrMode: saved_mode,
+            draftTarget: values.translation.target_language,
+            savedTarget: app_state.obj.translation.target_language,
+            runtime: internal_state.obj.translation_runtime,
+            activeProgress: editor.translation_progress,
+            cachedModels: editor.cached_translation_models,
             applyError: editor.error,
         }),
     );
@@ -164,6 +178,7 @@
         invalid_device: msgs.settings_error_device,
         invalid_value: msgs.settings_error_value,
         download: msgs.settings_error_download,
+        translation_download: msgs.settings_error_translation_download,
         model_load: msgs.settings_error_model,
         save: msgs.settings_error_save,
         internal: msgs.settings_error_save,
@@ -244,6 +259,23 @@
             "model model_source model_path english russian custom sherpa onnx directory folder pack",
         ),
     );
+    const translation_match = $derived(
+        match(
+            msgs.settings_translation_heading(),
+            msgs.settings_translation_desc(),
+            msgs.settings_translation_target_label(),
+            msgs.settings_translation_off(),
+            msgs.settings_translation_lang_eng(),
+            msgs.settings_translation_lang_rus(),
+            msgs.settings_translation_overlay_mode_label(),
+            msgs.settings_translation_overlay_bilingual(),
+            msgs.settings_translation_overlay_translated_only(),
+            msgs.settings_translation_timing_label(),
+            msgs.settings_translation_timing_live(),
+            msgs.settings_translation_timing_finalized(),
+            "translation translate subtitle firefox bergamot bilingual language eng rus models",
+        ),
+    );
     const support_match = $derived(
         match(
             msgs.settings_support_heading(),
@@ -257,6 +289,7 @@
             preset_match ||
             advanced_segment_match ||
             model_match ||
+            translation_match ||
             support_match,
     );
 
@@ -398,6 +431,16 @@
     }
     function reportModelError() {
         if (editor.model_error) {
+            openErrorReport(editor.error_report);
+        } else {
+            openErrorReport();
+        }
+    }
+    async function retryTranslation() {
+        await editor.retryTranslation();
+    }
+    function reportTranslationError() {
+        if (editor.translation_error) {
             openErrorReport(editor.error_report);
         } else {
             openErrorReport();
@@ -907,6 +950,22 @@
                     {/if}
                 </div>
             </Panel>
+        {/if}
+        {#if translation_match}
+            <TranslationSection
+                value={values.translation}
+                asrMode={active_mode}
+                cardState={translation_card_state}
+                {disabled}
+                retryBlocked={editor.requires_stop}
+                onchange={(translation) =>
+                    editor.edit({
+                        ...values,
+                        translation,
+                    })}
+                onRetry={retryTranslation}
+                onReportError={reportTranslationError}
+            />
         {/if}
         {#if support_match}
             <Panel

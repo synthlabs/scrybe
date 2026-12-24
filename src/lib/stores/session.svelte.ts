@@ -59,7 +59,11 @@ export const session = new Session();
 
 export const flat_text = (segments: TranscriptSegment[]): string =>
     segments
-        .map((s) => s.items.map((i) => i.text).join(""))
+        .map((s) => {
+            const original = s.items.map((i) => i.text).join("");
+            const translated = s.translation?.text?.trim();
+            return translated ? `${original}\n${translated}` : original;
+        })
         .join("\n")
         .trim();
 

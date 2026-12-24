@@ -23,6 +23,7 @@
     import StatusPill from "$lib/components/header/status-pill.svelte";
     import PlayPauseButton from "$lib/components/header/play-pause-button.svelte";
     import OverlayTestNotice from "$lib/components/overlay/test-notice.svelte";
+    import TranslationStatusBanner from "$lib/components/translation/status-banner.svelte";
     import RuntimeDependencyNotice from "$lib/components/runtime-dependency-notice.svelte";
     import { session } from "$lib/stores/session.svelte";
     import { app_state, internal_state } from "$lib/stores/state.svelte";
@@ -183,6 +184,7 @@
             <PlayPauseButton />
         </header>
         <OverlayTestNotice />
+        <TranslationStatusBanner />
         <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
             {@render children?.()}
         </div>

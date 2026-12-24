@@ -9,9 +9,12 @@
     let container: HTMLDivElement | null = $state(null);
 
     $effect(() => {
-        // depend on total character count so partial-segment growth also scrolls
+        // depend on total character count so partial-segment and translation growth also scrolls
         const _ = session.segments.reduce(
-            (a, s) => a + s.items.reduce((b, i) => b + i.text.length, 0),
+            (a, s) =>
+                a +
+                s.items.reduce((b, i) => b + i.text.length, 0) +
+                (s.translation?.text.length ?? 0),
             0,
         );
         if (container) {

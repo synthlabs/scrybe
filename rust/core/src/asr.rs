@@ -34,10 +34,21 @@ pub struct TranscriptItem {
 
 #[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq, Eq, specta::Type)]
 #[serde(default)]
+pub struct SegmentTranslation {
+    pub text: String,
+    pub source_language: String,
+    pub target_language: String,
+    pub model_id: String,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq, Eq, specta::Type)]
+#[serde(default)]
 pub struct TranscriptSegment {
     pub id: String,
     pub index: u64,
     pub items: Vec<TranscriptItem>,
+    pub is_final: bool,
+    pub translation: Option<SegmentTranslation>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, specta::Type)]
@@ -756,10 +767,22 @@ mod tests {
                 text: "Привет".to_owned(),
                 detected_language: Some("ru".to_owned()),
             }],
+            is_final: true,
+            translation: Some(SegmentTranslation {
+                text: "Hello".to_owned(),
+                source_language: "rus".to_owned(),
+                target_language: "eng".to_owned(),
+                model_id: "mozilla-v3.1-rus-eng".to_owned(),
+            }),
         };
         let wire = serde_json::to_string(&segment).unwrap();
         let restored: TranscriptSegment = serde_json::from_str(&wire).unwrap();
         assert_eq!(restored, segment);
+
+        let legacy: TranscriptSegment =
+            serde_json::from_str(r#"{"id":"seg-0","index":0,"items":[]}"#).unwrap();
+        assert!(!legacy.is_final);
+        assert_eq!(legacy.translation, None);
     }
 
     #[test]

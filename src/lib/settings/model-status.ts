@@ -94,7 +94,10 @@ function progressState(progress: ModelProgress): ModelCardState {
     const hasDeterminateStage =
         progress.stage === "downloading" || progress.stage === "installing";
     const percent = hasDeterminateStage
-        ? computeProgressPercent(progress.downloaded_bytes, progress.total_bytes)
+        ? computeProgressPercent(
+              progress.downloaded_bytes,
+              progress.total_bytes,
+          )
         : null;
     return {
         kind: "progress",
@@ -181,10 +184,7 @@ export function deriveModelCardState(input: ModelCardInput): ModelCardState {
     }
 
     if (activeMode === savedMode) {
-        if (
-            runtime.status === "downloading" ||
-            runtime.status === "loading"
-        ) {
+        if (runtime.status === "downloading" || runtime.status === "loading") {
             return {
                 kind: "progress",
                 stage:
@@ -212,9 +212,7 @@ export function deriveModelCardState(input: ModelCardInput): ModelCardState {
 
         if (runtime.status === "ready") {
             const isCustom = activeMode === "custom";
-            const fallbackName = isCustom
-                ? modelFilename(savedModelPath)
-                : "";
+            const fallbackName = isCustom ? modelFilename(savedModelPath) : "";
             return {
                 kind: "ready",
                 isCustom,

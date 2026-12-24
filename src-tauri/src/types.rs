@@ -15,6 +15,77 @@ impl ModelLanguage {
             Self::Ru => "ru",
         }
     }
+
+    pub fn to_synth_language(self) -> synth_translate::Language {
+        match self {
+            Self::En => synth_translate::Language::ENGLISH,
+            Self::Ru => synth_translate::Language::RUSSIAN,
+        }
+    }
+}
+
+#[derive(
+    Debug, Default, serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, specta::Type,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum TranslationLanguage {
+    #[default]
+    Eng,
+    Rus,
+}
+
+impl TranslationLanguage {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Eng => "eng",
+            Self::Rus => "rus",
+        }
+    }
+
+    pub fn to_synth_language(self) -> synth_translate::Language {
+        match self {
+            Self::Eng => synth_translate::Language::ENGLISH,
+            Self::Rus => synth_translate::Language::RUSSIAN,
+        }
+    }
+}
+
+#[derive(
+    Debug, Default, serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, specta::Type,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum TranslationOverlayMode {
+    #[default]
+    BilingualStacked,
+    TranslatedOnly,
+}
+
+#[derive(
+    Debug, Default, serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, specta::Type,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum TranslationTimingMode {
+    #[default]
+    LivePartials,
+    FinalizedOnly,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq, specta::Type)]
+#[serde(default)]
+pub struct TranslationConfig {
+    pub target_language: Option<TranslationLanguage>,
+    pub overlay_mode: TranslationOverlayMode,
+    pub timing_mode: TranslationTimingMode,
+}
+
+impl Default for TranslationConfig {
+    fn default() -> Self {
+        Self {
+            target_language: None,
+            overlay_mode: TranslationOverlayMode::BilingualStacked,
+            timing_mode: TranslationTimingMode::LivePartials,
+        }
+    }
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, specta::Type)]
@@ -43,6 +114,7 @@ pub struct AppState {
     pub overlay_config: OverlayConfig,
     pub home_right_rail: HomeRightRailSettings,
     pub transcription_settings: scrybe_core::asr::StreamingConfig,
+    pub translation: TranslationConfig,
 }
 
 impl Default for AppState {
@@ -57,6 +129,7 @@ impl Default for AppState {
             overlay_config: OverlayConfig::default(),
             home_right_rail: HomeRightRailSettings::default(),
             transcription_settings: scrybe_core::asr::StreamingConfig::default(),
+            translation: TranslationConfig::default(),
         }
     }
 }
@@ -73,6 +146,7 @@ struct AppStateWire {
     overlay_config: OverlayConfig,
     home_right_rail: HomeRightRailSettings,
     transcription_settings: scrybe_core::asr::StreamingConfig,
+    translation: TranslationConfig,
 }
 
 impl Default for AppStateWire {
@@ -88,6 +162,7 @@ impl Default for AppStateWire {
             overlay_config: defaults.overlay_config,
             home_right_rail: defaults.home_right_rail,
             transcription_settings: defaults.transcription_settings,
+            translation: defaults.translation,
         }
     }
 }
@@ -120,6 +195,7 @@ impl<'de> serde::Deserialize<'de> for AppState {
             overlay_config: wire.overlay_config,
             home_right_rail: wire.home_right_rail,
             transcription_settings: wire.transcription_settings,
+            translation: wire.translation,
         })
     }
 }
@@ -847,6 +923,37 @@ mod ui_settings_tests {
         assert_eq!(
             state.model_path,
             "/data/models/transcription/packs/ru/t-one"
+        );
+    }
+
+    #[test]
+    fn translation_defaults_to_off_with_bilingual_stacked_when_enabled() {
+        let state: AppState = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(state.translation.target_language, None);
+        assert_eq!(
+            state.translation.overlay_mode,
+            TranslationOverlayMode::BilingualStacked
+        );
+        assert_eq!(
+            state.translation.timing_mode,
+            TranslationTimingMode::LivePartials
+        );
+
+        let partial: AppState = serde_json::from_value(json!({
+            "translation": { "target_language": "rus" }
+        }))
+        .unwrap();
+        assert_eq!(
+            partial.translation.target_language,
+            Some(TranslationLanguage::Rus)
+        );
+        assert_eq!(
+            partial.translation.overlay_mode,
+            TranslationOverlayMode::BilingualStacked
+        );
+        assert_eq!(
+            partial.translation.timing_mode,
+            TranslationTimingMode::LivePartials
         );
     }
 }

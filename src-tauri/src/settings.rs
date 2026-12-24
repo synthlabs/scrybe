@@ -9,13 +9,14 @@ use scrybe_core::{
     segments::SegmentationConfig,
 };
 use serde::{Deserialize, Serialize};
+use synth_translate::plugin::{dto::InstallationStateDto, TranslationExt};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_store::StoreExt;
 use tracing::warn;
 
 use crate::{
     models::{ModelPackProgress, ModelStore},
-    types::{AppState, ModelLanguage, ModelSource},
+    types::{AppState, ModelLanguage, ModelSource, TranslationConfig},
     AsrRuntimeState, InternalState, SessionRuntime, SharedAsrEngine, StateSyncer,
     StateSyncerConfig, WebsocketManager,
 };
@@ -25,7 +26,9 @@ pub struct SettingsRuntime {
     pub operation: Mutex<()>,
     pub commit: Mutex<()>,
     pub generation: AtomicU64,
+    pub translation_generation: AtomicU64,
     pub active_model_progress: Mutex<Option<ModelProgress>>,
+    pub active_translation_progress: Mutex<Option<TranslationModelProgress>>,
 }
 
 impl SettingsRuntime {
@@ -36,6 +39,14 @@ impl SettingsRuntime {
     pub fn bump_generation(&self) -> u64 {
         self.generation.fetch_add(1, Ordering::SeqCst) + 1
     }
+
+    pub fn current_translation_generation(&self) -> u64 {
+        self.translation_generation.load(Ordering::SeqCst)
+    }
+
+    pub fn bump_translation_generation(&self) -> u64 {
+        self.translation_generation.fetch_add(1, Ordering::SeqCst) + 1
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
@@ -43,6 +54,7 @@ pub struct SettingsValues {
     pub current_device: AudioDevice,
     pub segmentation: SegmentationConfig,
     pub transcription_settings: StreamingConfig,
+    pub translation: TranslationConfig,
 }
 
 impl From<&AppState> for SettingsValues {
@@ -51,6 +63,7 @@ impl From<&AppState> for SettingsValues {
             current_device: state.current_device.clone(),
             segmentation: state.segmentation.clone(),
             transcription_settings: state.transcription_settings.clone(),
+            translation: state.translation.clone(),
         }
     }
 }
@@ -60,6 +73,7 @@ impl SettingsValues {
         state.current_device = self.current_device.clone();
         state.segmentation = self.segmentation.clone();
         state.transcription_settings = self.transcription_settings.clone();
+        state.translation = self.translation.clone();
     }
 }
 
@@ -102,6 +116,7 @@ pub enum SettingsErrorKind {
     InvalidDevice,
     InvalidValue,
     Download,
+    TranslationDownload,
     ModelLoad,
     Save,
     Internal,
@@ -157,10 +172,33 @@ pub struct CachedLanguageModel {
     pub version: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct CachedTranslationModel {
+    pub source: String,
+    pub target: String,
+    pub name: String,
+    pub version: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct TranslationModelProgress {
+    pub origin: ModelProgressOrigin,
+    pub source: String,
+    pub target: String,
+    pub stage: ModelProgressStage,
+    pub model_name: String,
+    pub downloaded_bytes: u64,
+    pub total_bytes: u64,
+    pub completed_files: u32,
+    pub total_files: u32,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
 pub struct ModelStatusSnapshot {
     pub cached_languages: Vec<CachedLanguageModel>,
     pub active_progress: Option<ModelProgress>,
+    pub cached_translation_models: Vec<CachedTranslationModel>,
+    pub active_translation_progress: Option<TranslationModelProgress>,
 }
 
 pub(crate) fn pack_progress_to_model_progress(
@@ -253,6 +291,53 @@ impl ModelProgressGuard {
 impl Drop for ModelProgressGuard {
     fn drop(&mut self) {
         clear_model_progress_for(&self.app, self.origin);
+    }
+}
+
+pub(crate) fn publish_translation_model_progress(
+    app: &AppHandle,
+    progress: Option<TranslationModelProgress>,
+) {
+    if let Some(runtime) = app.try_state::<SettingsRuntime>() {
+        *runtime.active_translation_progress.lock().unwrap() = progress.clone();
+    }
+    let _ = app.emit("translation_model_progress", &progress);
+}
+
+pub(crate) fn clear_translation_model_progress_for(app: &AppHandle, origin: ModelProgressOrigin) {
+    let should_clear = if let Some(runtime) = app.try_state::<SettingsRuntime>() {
+        let mut guard = runtime.active_translation_progress.lock().unwrap();
+        if guard.as_ref().is_some_and(|item| item.origin == origin) {
+            *guard = None;
+            true
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    if should_clear {
+        let _ = app.emit(
+            "translation_model_progress",
+            Option::<TranslationModelProgress>::None,
+        );
+    }
+}
+
+pub(crate) struct TranslationProgressGuard {
+    app: AppHandle,
+    origin: ModelProgressOrigin,
+}
+
+impl TranslationProgressGuard {
+    pub(crate) fn new(app: AppHandle, origin: ModelProgressOrigin) -> Self {
+        Self { app, origin }
+    }
+}
+
+impl Drop for TranslationProgressGuard {
+    fn drop(&mut self) {
+        clear_translation_model_progress_for(&self.app, self.origin);
     }
 }
 
@@ -483,6 +568,11 @@ fn apply(app: &AppHandle, mut request: SettingsRequest) -> Result<SettingsSnapsh
     }
     let syncer = app.state::<StateSyncer>();
     let current = SettingsSnapshot::from(&syncer.snapshot::<AppState>("app_state"));
+    if request.model.is_some()
+        || request.values.translation.target_language != current.values.translation.target_language
+    {
+        runtime.bump_translation_generation();
+    }
     let internal = syncer.snapshot::<InternalState>("internal_state");
     let running = internal.transcribe_running || internal.transcribe_starting;
     if request.values.current_device.id != current.values.current_device.id
@@ -523,6 +613,24 @@ fn apply(app: &AppHandle, mut request: SettingsRequest) -> Result<SettingsSnapsh
         |selection| resolve_selection(app, &model_store, selection),
         |resolved, config| prepare_model(app, &model_store, resolved, config),
     )?;
+
+    let next_pack_language = prepared
+        .model
+        .as_ref()
+        .and_then(|model| model.engine.pack().language.clone())
+        .or_else(|| crate::translation::current_pack_language(app));
+    if let Some(pair) = crate::translation::resolve_translation_pair(
+        prepared.snapshot.model_source,
+        next_pack_language.as_deref(),
+        prepared.snapshot.values.translation.target_language,
+    ) {
+        tauri::async_runtime::block_on(crate::translation::ensure_translation_model(
+            app,
+            pair,
+            ModelProgressOrigin::Apply,
+        ))
+        .map_err(|error| SettingsError::new(SettingsErrorKind::TranslationDownload, error))?;
+    }
 
     let mut manager_guard = if prepared.model.is_some() {
         Some(try_settings_manager(&manager)?)
@@ -586,12 +694,13 @@ fn apply(app: &AppHandle, mut request: SettingsRequest) -> Result<SettingsSnapsh
     if let Ok(message) = serde_json::to_string(&response) {
         ws.inner().clone().broadcast(message);
     }
+    crate::translation::clear_startup_translation_error(app);
+    crate::translation::notify_config_changed(app);
     Ok(prepared.snapshot)
 }
 
 #[tauri::command]
-#[specta::specta]
-pub fn get_model_status(app: AppHandle) -> ModelStatusSnapshot {
+pub async fn get_model_status(app: AppHandle) -> ModelStatusSnapshot {
     let model_store = app.state::<ModelStore>();
     let cached_languages = model_store
         .list_cached_packs()
@@ -602,20 +711,41 @@ pub fn get_model_status(app: AppHandle) -> ModelStatusSnapshot {
             version: pack.version,
         })
         .collect();
-    let active_progress = app
-        .state::<SettingsRuntime>()
-        .active_model_progress
-        .lock()
-        .unwrap()
-        .clone();
+    let (active_progress, active_translation_progress) = {
+        let runtime = app.state::<SettingsRuntime>();
+        let model_progress = runtime.active_model_progress.lock().unwrap().clone();
+        let translation_progress = runtime.active_translation_progress.lock().unwrap().clone();
+        (model_progress, translation_progress)
+    };
+    let cached_translation_models = match app.translation().inventory().await {
+        Ok(entries) => entries
+            .into_iter()
+            .filter(|entry| matches!(entry.state, InstallationStateDto::PresentUnverified))
+            .filter_map(|entry| {
+                let pair = entry.pair?;
+                let (name, version) = entry
+                    .installed
+                    .map(|model| (model.id, model.version))
+                    .unwrap_or_default();
+                Some(CachedTranslationModel {
+                    source: pair.source,
+                    target: pair.target,
+                    name,
+                    version,
+                })
+            })
+            .collect(),
+        Err(_) => Vec::new(),
+    };
     ModelStatusSnapshot {
         cached_languages,
         active_progress,
+        cached_translation_models,
+        active_translation_progress,
     }
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn apply_settings(
     app: AppHandle,
     request: SettingsRequest,
@@ -686,6 +816,39 @@ mod tests {
         assert_eq!(result.snapshot.values.segmentation.max_segment_s, 20);
         assert_eq!(result.snapshot.model_path, current().model_path);
         assert_eq!(result.snapshot.model_source, current().model_source);
+    }
+
+    #[test]
+    fn tuning_translation_can_apply_live_without_loading_a_model() {
+        use crate::types::{TranslationLanguage, TranslationOverlayMode, TranslationTimingMode};
+
+        let mut request = request();
+        request.values.translation = TranslationConfig {
+            target_language: Some(TranslationLanguage::Rus),
+            overlay_mode: TranslationOverlayMode::TranslatedOnly,
+            timing_mode: TranslationTimingMode::FinalizedOnly,
+        };
+        let result = prepare_change::<()>(
+            request,
+            &current(),
+            true,
+            true,
+            |_| panic!("unexpected resolve"),
+            |_, _| panic!("unexpected load"),
+        )
+        .unwrap();
+        assert_eq!(
+            result.snapshot.values.translation.target_language,
+            Some(TranslationLanguage::Rus)
+        );
+        assert_eq!(
+            result.snapshot.values.translation.overlay_mode,
+            TranslationOverlayMode::TranslatedOnly
+        );
+        assert_eq!(
+            result.snapshot.values.translation.timing_mode,
+            TranslationTimingMode::FinalizedOnly
+        );
     }
 
     #[test]

@@ -56,6 +56,11 @@ export let DefaultAppState: AppState = {
             rule3_min_utterance_length: 20.0,
         },
     },
+    translation: {
+        target_language: null,
+        overlay_mode: "bilingual_stacked",
+        timing_mode: "live_partials",
+    },
 };
 
 export let DefaultInternalState: InternalState = {
@@ -68,6 +73,15 @@ export let DefaultInternalState: InternalState = {
     asr_runtime: {
         status: "unconfigured",
         provider: "",
+        model_name: "",
+        model_version: "",
+        model_id: "",
+        reason: "",
+    },
+    translation_runtime: {
+        status: "disabled",
+        source_language: null,
+        target_language: null,
         model_name: "",
         model_version: "",
         model_id: "",

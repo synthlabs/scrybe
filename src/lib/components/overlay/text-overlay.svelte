@@ -5,9 +5,7 @@
         TranscriptSegment_Serialize as TranscriptSegment,
     } from "$lib/bindings";
     import {
-        captionFont,
-        captionOutline,
-        captionTextLayout,
+        captionStackedLayout,
         enclosedTransparentPixels,
     } from "$lib/overlay/canvas-text.js";
     import {
@@ -23,6 +21,8 @@
         test_mode = false,
         test_text = msgs.overlay_test_text(),
         current_segment,
+        primary_text,
+        secondary_text = "",
     }: {
         style?: OverlayStyle;
         scale?: number;
@@ -30,6 +30,8 @@
         test_mode?: boolean;
         test_text?: string;
         current_segment?: TranscriptSegment;
+        primary_text?: string;
+        secondary_text?: string;
     } = $props();
 
     let canvas_el: HTMLCanvasElement | undefined = $state();
@@ -38,25 +40,31 @@
     let draw_token = 0;
     const counter_alpha_threshold = 8;
     const caption_text = $derived(
-        current_segment?.items.length
-            ? current_segment.items.map((item) => item.text).join("")
-            : test_mode
-              ? test_text
-              : "",
+        primary_text !== undefined
+            ? primary_text
+            : current_segment?.items.length
+              ? current_segment.items.map((item) => item.text).join("")
+              : test_mode
+                ? test_text
+                : "",
     );
+    const trimmed_secondary = $derived(secondary_text.trim());
     const rgb = $derived(hexToRgb(style.background_color));
 
     const drawCaption = () => {
         if (!canvas_el) return;
         const context = canvas_el.getContext("2d");
         if (!context) return;
-        context.font = captionFont(style, scale);
-        const layout = captionTextLayout({
-            text: caption_text,
+        const layout = captionStackedLayout({
+            primaryText: caption_text,
+            secondaryText: trimmed_secondary,
             style,
             width: max_width * scale,
             scale,
-            measureText: (text) => context.measureText(text),
+            measureText: (text, font) => {
+                context.font = font;
+                return context.measureText(text);
+            },
         });
         const { width, height } = layout;
         dimensions = { width, height };
@@ -67,22 +75,33 @@
         canvas_el.height = backing_height;
         context.setTransform(pixel_ratio, 0, 0, pixel_ratio, 0, 0);
         context.clearRect(0, 0, width, height);
-        context.font = layout.font;
         const text_align = layout.align as CanvasTextAlign;
         context.textAlign = text_align;
         context.textBaseline = "top";
         context.lineJoin = "round";
         context.miterLimit = 2;
-        const outline = captionOutline(style, scale);
-        if (outline.lineWidth > 0) context.lineWidth = outline.lineWidth;
         context.strokeStyle = style.stroke_color;
         context.fillStyle = style.text_color;
-        for (const line of layout.lines) {
-            if (outline.lineWidth > 0)
-                context.strokeText(line.text, line.x, line.y);
-            context.fillText(line.text, line.x, line.y);
+
+        let needs_counter_fill = false;
+        for (const block of layout.blocks) {
+            context.save();
+            context.font = block.font;
+            context.globalAlpha = block.alpha;
+            if (block.outline.lineWidth > 0) {
+                context.lineWidth = block.outline.lineWidth;
+            }
+            if (block.outline.fillCounters) {
+                needs_counter_fill = true;
+            }
+            for (const line of block.lines) {
+                if (block.outline.lineWidth > 0)
+                    context.strokeText(line.text, line.x, line.y);
+                context.fillText(line.text, line.x, line.y);
+            }
+            context.restore();
         }
-        if (!outline.fillCounters || typeof document === "undefined") return;
+        if (!needs_counter_fill || typeof document === "undefined") return;
 
         const mask_canvas = document.createElement("canvas");
         mask_canvas.width = backing_width;
@@ -94,13 +113,16 @@
         if (!mask_context) return;
 
         mask_context.setTransform(pixel_ratio, 0, 0, pixel_ratio, 0, 0);
-        mask_context.font = layout.font;
         mask_context.textAlign = text_align;
         mask_context.textBaseline = "top";
         mask_context.fillStyle = "#000000";
 
-        for (const line of layout.lines) {
-            mask_context.fillText(line.text, line.x, line.y);
+        for (const block of layout.blocks) {
+            if (!block.outline.fillCounters) continue;
+            mask_context.font = block.font;
+            for (const line of block.lines) {
+                mask_context.fillText(line.text, line.x, line.y);
+            }
         }
 
         const mask = mask_context.getImageData(
@@ -143,6 +165,7 @@
     $effect(() => {
         canvas_el;
         caption_text;
+        trimmed_secondary;
         max_width;
         scale;
         font_revision;
@@ -162,6 +185,7 @@
 {#if caption_text.trim()}
     <div
         data-caption
+        data-caption-bilingual={trimmed_secondary ? "true" : undefined}
         class="pointer-events-none relative shrink-0 select-none"
         style:width={dimensions.width + "px"}
         style:height={dimensions.height + "px"}
@@ -173,6 +197,11 @@
             bind:this={canvas_el}
             aria-hidden="true"
         ></canvas>
-        <span class="sr-only">{caption_text}</span>
+        <span class="sr-only" data-caption-primary>{caption_text}</span>
+        {#if trimmed_secondary}
+            <span class="sr-only" data-caption-secondary>
+                {trimmed_secondary}
+            </span>
+        {/if}
     </div>
 {/if}

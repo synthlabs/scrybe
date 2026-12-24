@@ -8,6 +8,8 @@ path = "../utils/rust/inbound-build"
 [build-dependencies.tauri-build]
 features = []
 version = "2"
+[build-dependencies.translate-build]
+path = "../utils/rust/translate-build"
 
 [dependencies]
 anyhow = "1.0"
@@ -19,8 +21,8 @@ mime_guess = "2.0"
 rust-embed = "8.5.0"
 serde_json = "1"
 sha2 = "0.11"
-specta = "=2.0.0-rc.28"
-specta-typescript = "0.0.15"
+specta = "=2.0.0-rc.29"
+specta-typescript = "=0.0.16"
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-log = "2"
@@ -53,15 +55,18 @@ features = ["derive"]
 version = "1"
 [dependencies.synth-tauri-runtime]
 path = "../utils/rust/synth-tauri-runtime"
+[dependencies.synth-translate]
+features = ["tauri-plugin"]
+path = "../utils/rust/translate"
 [dependencies.tauri]
-features = []
+features = ["specta"]
 version = "2"
 [dependencies.tauri-specta]
 features = ["derive", "typescript"]
-version = "=2.0.0-rc.29"
+version = "=2.0.0-rc.30"
 [dependencies.tauri-svelte-synced-store]
 git = "https://github.com/synthlabs/tauri-svelte-synced-store.git"
-rev = "5108ee753a3c85814882cb43574285fb105196e9"
+rev = "bf1faa8ca3a12825575a44d0f0223647b52aab3c"
 [dependencies.tokio]
 features = ["macros", "sync", "rt-multi-thread", "time"]
 version = "1.42.0"

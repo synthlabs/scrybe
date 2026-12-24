@@ -4,14 +4,21 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import {
     commands,
     type CachedLanguageModel,
+    type CachedTranslationModel,
     type ModelProgress,
     type ModelSelection,
     type ModelSource,
     type SettingsError,
     type SettingsValues_Serialize as SettingsValues,
+    type TranslationModelProgress,
 } from "$lib/bindings";
 import { DefaultAppState } from "$lib/defaults";
 import { isModelErrorKind, type ModelMode } from "$lib/settings/model-status";
+import {
+    findCachedTranslationModel,
+    isTranslationErrorKind,
+    resolveTranslationPair,
+} from "$lib/settings/translation-status";
 import {
     modelFilename,
     reconcileValues,
@@ -39,6 +46,8 @@ class SettingsEditor {
     busy = $state(false);
     model_progress: ModelProgress | null = $state(null);
     cached_languages: CachedLanguageModel[] = $state([]);
+    translation_progress: TranslationModelProgress | null = $state(null);
+    cached_translation_models: CachedTranslationModel[] = $state([]);
     error: SettingsError | null = $state(null);
     error_report: ErrorIncident | null = $state(null);
     applySequence = $state(0);
@@ -79,8 +88,17 @@ class SettingsEditor {
             ? this.error
             : null;
     }
+    get translation_error(): SettingsError | null {
+        return this.error && isTranslationErrorKind(this.error.kind)
+            ? this.error
+            : null;
+    }
     get has_footer_error(): boolean {
-        return this.error !== null && !isModelErrorKind(this.error.kind);
+        return (
+            this.error !== null &&
+            !isModelErrorKind(this.error.kind) &&
+            !isTranslationErrorKind(this.error.kind)
+        );
     }
     async syncModelStatus() {
         try {
@@ -94,13 +112,25 @@ class SettingsEditor {
                     this.model_progress = snapshot.active_progress ?? null;
                 }
             }
+            if (snapshot && Array.isArray(snapshot.cached_translation_models)) {
+                this.cached_translation_models =
+                    snapshot.cached_translation_models;
+                if (
+                    !this.busy ||
+                    snapshot.active_translation_progress?.origin === "apply"
+                ) {
+                    this.translation_progress =
+                        snapshot.active_translation_progress ?? null;
+                }
+            }
         } catch {
             // Best-effort status hydration.
         }
     }
     connectModelProgress(): () => void {
         let active = true;
-        let unlisten: UnlistenFn | undefined;
+        let unlistenModel: UnlistenFn | undefined;
+        let unlistenTranslation: UnlistenFn | undefined;
         void listen<ModelProgress | null>("model_progress", (event) => {
             if (!active) return;
             const previous = this.model_progress;
@@ -112,12 +142,30 @@ class SettingsEditor {
             if (!active) {
                 fn();
             } else {
-                unlisten = fn;
+                unlistenModel = fn;
+            }
+        });
+        void listen<TranslationModelProgress | null>(
+            "translation_model_progress",
+            (event) => {
+                if (!active) return;
+                const previous = this.translation_progress;
+                this.translation_progress = event.payload ?? null;
+                if (previous !== null && this.translation_progress === null) {
+                    void this.syncModelStatus();
+                }
+            },
+        ).then((fn) => {
+            if (!active) {
+                fn();
+            } else {
+                unlistenTranslation = fn;
             }
         });
         return () => {
             active = false;
-            unlisten?.();
+            unlistenModel?.();
+            unlistenTranslation?.();
         };
     }
     reconcile(saved: SettingsValues) {
@@ -182,18 +230,53 @@ class SettingsEditor {
     async apply() {
         if (!app_state.ready || this.busy || !this.dirty || this.requires_stop)
             return false;
+        return this.submitApply(copy(this.values), copy(this.model));
+    }
+    async retryTranslation() {
+        if (!app_state.ready || this.busy) return false;
+        if (this.dirty) {
+            if (this.requires_stop) return false;
+            return this.submitApply(copy(this.values), copy(this.model));
+        }
+        return this.submitApply(copy(this.values), null);
+    }
+    private async submitApply(
+        values: SettingsValues,
+        model: ModelSelection | null,
+    ) {
         this.busy = true;
         this.error = null;
         this.error_report = null;
-        if (this.model) {
+        if (model) {
             this.model_progress = {
                 origin: "apply",
-                target: copy(this.model),
-                stage: this.model.kind === "managed" ? "checking" : "loading",
+                target: copy(model),
+                stage: model.kind === "managed" ? "checking" : "loading",
                 model_name:
-                    this.model.kind === "custom"
-                        ? modelFilename(this.model.path)
-                        : "",
+                    model.kind === "custom" ? modelFilename(model.path) : "",
+                downloaded_bytes: 0,
+                total_bytes: 0,
+                completed_files: 0,
+                total_files: 0,
+            };
+        }
+        const resolvedTranslation = resolveTranslationPair(
+            this.model_mode,
+            values.translation.target_language,
+        );
+        if (
+            resolvedTranslation.kind === "pair" &&
+            !findCachedTranslationModel(
+                this.cached_translation_models,
+                resolvedTranslation.pair,
+            )
+        ) {
+            this.translation_progress = {
+                origin: "apply",
+                source: resolvedTranslation.pair.source,
+                target: resolvedTranslation.pair.target,
+                stage: "checking",
+                model_name: "",
                 downloaded_bytes: 0,
                 total_bytes: 0,
                 completed_files: 0,
@@ -202,8 +285,8 @@ class SettingsEditor {
         }
         try {
             const result = await commands.applySettings({
-                values: copy(this.values),
-                model: copy(this.model),
+                values,
+                model,
             });
             if (result.status === "error") throw result.error;
             Object.assign(app_state.obj, result.data.values, {
@@ -239,6 +322,9 @@ class SettingsEditor {
         } finally {
             if (this.model_progress?.origin === "apply") {
                 this.model_progress = null;
+            }
+            if (this.translation_progress?.origin === "apply") {
+                this.translation_progress = null;
             }
             this.busy = false;
         }

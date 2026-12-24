@@ -50,6 +50,12 @@ use settings::{
     ModelProgress, ModelProgressGuard, ModelProgressOrigin, ModelProgressStage, ModelSelection,
     SettingsRuntime, SettingsValues,
 };
+mod translation;
+use translation::{
+    current_pack_language, notify_config_changed, reset_subtitle_translations,
+    resolve_source_language, SubtitleTranslationCoordinator, TranslationRuntimeState,
+    TranslationRuntimeStatus,
+};
 mod types;
 mod ws;
 
@@ -150,6 +156,7 @@ struct InternalState {
     version: String,
     name: String,
     asr_runtime: AsrRuntimeState,
+    translation_runtime: TranslationRuntimeState,
 }
 
 impl Default for InternalState {
@@ -162,6 +169,7 @@ impl Default for InternalState {
             version: "".to_owned(),
             name: "".to_owned(),
             asr_runtime: AsrRuntimeState::default(),
+            translation_runtime: TranslationRuntimeState::default(),
         }
     }
 }
@@ -272,6 +280,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<OverlayTestState>()
         .typ::<AsrRuntimeState>()
         .typ::<AsrRuntimeStatus>()
+        .typ::<TranslationRuntimeState>()
+        .typ::<TranslationRuntimeStatus>()
         .typ::<types::AppState>()
         .typ::<types::HomeRightRailSettings>()
         .typ::<types::OverlayConfig>()
@@ -284,14 +294,21 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<types::WebsocketResponse>()
         .typ::<types::ModelLanguage>()
         .typ::<types::ModelSource>()
+        .typ::<types::TranslationLanguage>()
+        .typ::<types::TranslationOverlayMode>()
+        .typ::<types::TranslationTimingMode>()
+        .typ::<types::TranslationConfig>()
         .typ::<settings::ModelProgress>()
         .typ::<settings::ModelProgressStage>()
         .typ::<settings::ModelProgressOrigin>()
         .typ::<settings::CachedLanguageModel>()
+        .typ::<settings::CachedTranslationModel>()
+        .typ::<settings::TranslationModelProgress>()
         .typ::<settings::ModelStatusSnapshot>()
         .typ::<scrybe_core::asr::StreamingConfig>()
         .typ::<scrybe_core::asr::EndpointRules>()
         .typ::<scrybe_core::asr::TranscriptItem>()
+        .typ::<scrybe_core::asr::SegmentTranslation>()
         .typ::<scrybe_core::asr::TranscriptSegment>()
         .typ::<AudioMetricsState>()
         .typ::<AudioCaptureFailure>()
@@ -337,7 +354,6 @@ fn strip_force_update_flag(args: &mut Vec<std::ffi::OsString>) {
 }
 
 #[tauri::command]
-#[specta::specta]
 fn relaunch_after_update(app: tauri::AppHandle) {
     let mut env = app.env();
     strip_force_update_flag(&mut env.args_os);
@@ -346,7 +362,6 @@ fn relaunch_after_update(app: tauri::AppHandle) {
 }
 
 #[tauri::command]
-#[specta::specta]
 fn emit_state(
     name: String,
     state_syncer: tauri::State<'_, tauri_svelte_synced_store::StateSyncer>,
@@ -366,7 +381,6 @@ fn emit_state(
 }
 
 #[tauri::command]
-#[specta::specta]
 fn update_state(
     app: AppHandle,
     ws_manager: State<'_, WebsocketManager>,
@@ -441,7 +455,6 @@ fn update_state(
 }
 
 #[tauri::command]
-#[specta::specta]
 async fn get_audio_devices() -> Result<Vec<AudioDeviceOption>, AudioError> {
     tauri::async_runtime::spawn_blocking(audio::get_devices)
         .await
@@ -451,7 +464,6 @@ async fn get_audio_devices() -> Result<Vec<AudioDeviceOption>, AudioError> {
 }
 
 #[tauri::command]
-#[specta::specta]
 fn get_transcribe_running(
     state_syncer: tauri::State<'_, tauri_svelte_synced_store::StateSyncer>,
 ) -> bool {
@@ -473,18 +485,18 @@ fn publish_stopped(syncer: &StateSyncer) {
 }
 
 #[tauri::command]
-#[specta::specta]
 fn stop_transcribe(
     app: AppHandle,
     state_syncer: tauri::State<'_, StateSyncer>,
     request: Option<SessionRequest>,
 ) {
-    app.state::<SessionRuntime>()
-        .stop(request.as_ref(), || publish_stopped(&state_syncer));
+    app.state::<SessionRuntime>().stop(request.as_ref(), || {
+        reset_subtitle_translations(&app);
+        publish_stopped(&state_syncer);
+    });
 }
 
 #[tauri::command]
-#[specta::specta]
 fn new_session(
     app: AppHandle,
     state_syncer: tauri::State<'_, StateSyncer>,
@@ -492,6 +504,7 @@ fn new_session(
 ) -> SessionReset {
     app.state::<SessionRuntime>()
         .reset(request.as_ref(), |reset| {
+            reset_subtitle_translations(&app);
             publish_stopped(&state_syncer);
             state_syncer.update("gate_telemetry", GateTelemetryState::default(), true);
             state_syncer.update("audio_metrics", AudioMetricsState::default(), true);
@@ -555,7 +568,6 @@ fn session_test_stall(phase: &str) {
 fn session_test_stall(_: &str) {}
 
 #[tauri::command]
-#[specta::specta]
 async fn start_transcribe(
     app: AppHandle,
     state_syncer: tauri::State<'_, StateSyncer>,
@@ -928,7 +940,39 @@ fn transcribe(
                 });
 
                 match evaluation.decision {
-                    SegmentEmissionDecision::Emit(segment) => {
+                    SegmentEmissionDecision::Emit(mut segment) => {
+                        let is_final = update.rollover_after.is_some();
+                        segment.is_final = is_final;
+                        let translation_cfg = app_state_ref.translation.clone();
+                        let coordinator =
+                            app_handle_ref.try_state::<SubtitleTranslationCoordinator>();
+                        if let (Some(target), Some(coord)) =
+                            (translation_cfg.target_language, coordinator.as_ref())
+                        {
+                            if translation_cfg.timing_mode
+                                == types::TranslationTimingMode::LivePartials
+                            {
+                                segment.translation = coord.cached_translation(&segment.id, target);
+                            }
+                            if is_final
+                                || translation_cfg.timing_mode
+                                    == types::TranslationTimingMode::LivePartials
+                            {
+                                let pack_lang = current_pack_language(&app_handle_ref);
+                                let source = resolve_source_language(
+                                    app_state_ref.model_source,
+                                    pack_lang.as_deref(),
+                                );
+                                coord.submit_segment(
+                                    run.clone(),
+                                    segment.clone(),
+                                    source,
+                                    target,
+                                    translation_cfg.timing_mode,
+                                    false,
+                                );
+                            }
+                        }
                         runtime.publish(&run, || publish_segment(&app_handle_ref, &segment));
                     }
                     SegmentEmissionDecision::Suppress(reason) => {
@@ -950,6 +994,31 @@ fn transcribe(
 
             if let Some(reason) = seg_output.rollover_without_emit {
                 debug!(?reason, "rolling over segment on pause");
+                let mut finalized = segment_accumulator.current().clone();
+                if !finalized.items.is_empty() {
+                    finalized.is_final = true;
+                    let translation_cfg = app_state_ref.translation.clone();
+                    if let (Some(target), Some(coord)) = (
+                        translation_cfg.target_language,
+                        app_handle_ref.try_state::<SubtitleTranslationCoordinator>(),
+                    ) {
+                        let pack_lang = current_pack_language(&app_handle_ref);
+                        let source = resolve_source_language(
+                            app_state_ref.model_source,
+                            pack_lang.as_deref(),
+                        );
+                        coord.submit_segment(
+                            run.clone(),
+                            finalized,
+                            source,
+                            target,
+                            translation_cfg.timing_mode,
+                            true,
+                        );
+                    } else {
+                        runtime.publish(&run, || publish_segment(&app_handle_ref, &finalized));
+                    }
+                }
                 let next_segment = segment_accumulator.rollover_now(Uuid::new_v4().to_string());
                 segment_emission_gate.reset_with_emitted(&next_segment);
                 audio_metrics.segment_sample_len = 0;
@@ -1256,6 +1325,7 @@ fn spawn_startup_model_sync(
                 &commit_syncer,
                 AsrRuntimeState::ready(provider, installed.name, installed.version, installed.id),
             );
+            notify_config_changed(&commit_app);
         })
         .await;
     });
@@ -1313,6 +1383,7 @@ impl inbound::Scrubber<tauri::Wry> for ScrybeScrubber {
 }
 
 fn cleanup_before_exit(app: &AppHandle) {
+    reset_subtitle_translations(app);
     if let Some(runtime) = app.try_state::<SessionRuntime>() {
         runtime.close();
     }
@@ -1373,6 +1444,9 @@ pub fn run() {
             build: inbound_build,
             scrubber: Some(Arc::new(ScrybeScrubber)),
         }))
+        .plugin(synth_translate::plugin::init(
+            synth_translate::plugin::PluginConfig::default(),
+        ))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_window_state::Builder::new().build())
         .manage(Arc::new(Mutex::new(None::<SherpaStreamingEngine>)))
@@ -1413,7 +1487,7 @@ pub fn run() {
             }
 
             // This is also required if you want to use events
-            handlers.mount_events(app);
+            handlers.mount_events(app)?;
             internal::setup(app)?;
 
             let working_dir = env::current_dir().expect("unable to get working dir");
@@ -1485,6 +1559,11 @@ pub fn run() {
             let ws_manager = WebsocketManager::new(state_syncer.clone()).unwrap();
 
             app.manage(ws_manager.clone());
+
+            let translation_coordinator =
+                SubtitleTranslationCoordinator::start(app.handle().clone());
+            app.manage(translation_coordinator);
+            translation::spawn_startup_translation_sync(app.handle().clone());
 
             if let Some((language, has_cached_engine)) = startup_sync {
                 spawn_startup_model_sync(

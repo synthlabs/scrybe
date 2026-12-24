@@ -15,12 +15,14 @@
         config,
         onChange,
         text,
+        secondary_text = "",
         guides = "off",
         disabled = false,
     }: {
         config: OverlayConfig;
         onChange: (config: OverlayConfig) => void;
         text: string;
+        secondary_text?: string;
         guides?: string;
         disabled?: boolean;
     } = $props();
@@ -152,6 +154,7 @@
         >
             <CaptionSample
                 {text}
+                {secondary_text}
                 style={config.style}
                 max_width={config.layout.max_width}
             />

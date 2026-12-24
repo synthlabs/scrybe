@@ -43,6 +43,12 @@ fn main() {
             InlinedPlugin::new()
                 .commands(internal_commands::COMMANDS)
                 .default_permission(DefaultPermissionRule::AllowAllCommands),
+        )
+        .plugin(
+            "translate",
+            InlinedPlugin::new()
+                .commands(translate_build::COMMANDS)
+                .default_permission(DefaultPermissionRule::AllowAllCommands),
         );
 
     tauri_build::try_build(attrs).expect("failed to run tauri build");

@@ -17,6 +17,7 @@
         "process:default",
         "process:allow-restart",
         "inbound:default",
-        "internal:default"
+        "internal:default",
+        "translate:default"
     ]
 }

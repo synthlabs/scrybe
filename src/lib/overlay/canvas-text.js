@@ -248,3 +248,155 @@ export function captionTextLayout(options) {
         })),
     };
 }
+
+const SECONDARY_FONT_SCALE = 0.72;
+const SECONDARY_MIN_FONT_SIZE = 12;
+const SECONDARY_GAP_RATIO = 0.25;
+export const SECONDARY_TEXT_ALPHA = 0.78;
+
+/**
+ * Compute stacked layout with primary text on top (full style) and optional
+ * secondary text below (smaller, muted). Delegates directly to captionTextLayout
+ * when secondaryText is blank.
+ *
+ * @param {{
+ *   primaryText: string,
+ *   secondaryText?: string,
+ *   style: { align?: string, font_size?: number, padding?: string, stroke_width?: number },
+ *   width: number,
+ *   scale?: number,
+ *   measureText: (text: string, font: string) => number | { width: number },
+ * }} options
+ */
+export function captionStackedLayout(options) {
+    const scale = options.scale ?? 1;
+    const primaryFont = captionFont(options.style, scale);
+    const secondary = String(options.secondaryText ?? "").trim();
+
+    if (!secondary) {
+        const single = captionTextLayout({
+            text: options.primaryText,
+            style: options.style,
+            width: options.width,
+            scale,
+            measureText: (text) => options.measureText(text, primaryFont),
+        });
+        return {
+            width: single.width,
+            height: single.height,
+            align: single.align,
+            baseline: single.baseline,
+            blocks: [
+                {
+                    role: "primary",
+                    font: single.font,
+                    alpha: 1,
+                    outline: captionOutline(options.style, scale),
+                    lines: single.lines,
+                },
+            ],
+        };
+    }
+
+    const padding = paddingPixels(options.style.padding);
+    const stroke = Math.max(
+        0,
+        finiteNumber(options.style.stroke_width ?? 0) * scale,
+    );
+    const insetX = padding.x * scale + stroke;
+    const insetY = padding.y * scale + stroke;
+    const available = Math.max(1, options.width - insetX * 2);
+
+    const baseSize = Math.max(1, finiteNumber(options.style?.font_size ?? 32));
+    const secondaryFontSize = Math.max(
+        SECONDARY_MIN_FONT_SIZE,
+        Math.round(baseSize * SECONDARY_FONT_SCALE),
+    );
+    const secondaryStyle = {
+        ...options.style,
+        font_size: secondaryFontSize,
+        stroke_width:
+            finiteNumber(options.style?.stroke_width ?? 0) *
+            SECONDARY_FONT_SCALE,
+    };
+    const secondaryFont = captionFont(secondaryStyle, scale);
+
+    const measurePrimary = (/** @type {string} */ text) =>
+        measureWidth((t) => options.measureText(t, primaryFont), text);
+    const measureSecondary = (/** @type {string} */ text) =>
+        measureWidth((t) => options.measureText(t, secondaryFont), text);
+
+    const primaryLines = wrapCanvasText(
+        measurePrimary,
+        options.primaryText,
+        available,
+    );
+    const secondaryLines = wrapCanvasText(
+        measureSecondary,
+        secondary,
+        available,
+    );
+
+    const contentWidth = Math.min(
+        available,
+        Math.max(
+            1,
+            ...primaryLines.map(measurePrimary),
+            ...secondaryLines.map(measureSecondary),
+        ),
+    );
+    const width = Math.ceil(contentWidth + insetX * 2);
+    const primaryLineHeight = captionLineHeight(options.style, scale);
+    const secondaryLineHeight = captionLineHeight(secondaryStyle, scale);
+    const gap = Math.round(baseSize * SECONDARY_GAP_RATIO * scale);
+    const primaryHeight = primaryLines.length * primaryLineHeight;
+    const secondaryHeight = secondaryLines.length * secondaryLineHeight;
+    const height = Math.ceil(
+        primaryHeight + gap + secondaryHeight + insetY * 2,
+    );
+    const align =
+        options.style.align === "left" || options.style.align === "right"
+            ? options.style.align
+            : "center";
+    const x =
+        align === "left"
+            ? insetX
+            : align === "right"
+              ? width - insetX
+              : width / 2;
+
+    return {
+        width,
+        height,
+        align,
+        baseline: "top",
+        blocks: [
+            {
+                role: "primary",
+                font: primaryFont,
+                alpha: 1,
+                outline: captionOutline(options.style, scale),
+                lines: primaryLines.map((text, index) => ({
+                    text,
+                    x,
+                    y: insetY + index * primaryLineHeight,
+                })),
+            },
+            {
+                role: "secondary",
+                font: secondaryFont,
+                alpha: SECONDARY_TEXT_ALPHA,
+                outline: captionOutline(secondaryStyle, scale),
+                lines: secondaryLines.map((text, index) => ({
+                    text,
+                    x,
+                    y:
+                        insetY +
+                        primaryHeight +
+                        gap +
+                        index * secondaryLineHeight,
+                })),
+            },
+        ],
+    };
+}

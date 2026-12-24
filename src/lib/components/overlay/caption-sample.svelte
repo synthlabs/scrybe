@@ -7,6 +7,7 @@
 
     let {
         text,
+        secondary_text = "",
         style,
         max_width,
         scale = 1,
@@ -14,6 +15,7 @@
         animate = true,
     }: {
         text: string;
+        secondary_text?: string;
         style: OverlayStyle;
         max_width: number;
         scale?: number;
@@ -36,4 +38,11 @@
     );
 </script>
 
-<TextOverlay {style} {max_width} {scale} test_mode test_text={frame} />
+<TextOverlay
+    {style}
+    {max_width}
+    {scale}
+    test_mode
+    test_text={frame}
+    {secondary_text}
+/>

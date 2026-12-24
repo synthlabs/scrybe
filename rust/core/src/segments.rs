@@ -480,6 +480,8 @@ impl SegmentAccumulator {
                 id: initial_id.into(),
                 index: 0,
                 items: Vec::new(),
+                is_final: false,
+                translation: None,
             },
         }
     }
@@ -498,6 +500,8 @@ impl SegmentAccumulator {
             id: next_id.into(),
             index: self.current.index + 1,
             items: Vec::new(),
+            is_final: false,
+            translation: None,
         };
 
         self.current.clone()
@@ -935,6 +939,8 @@ mod tests {
             id: id.to_owned(),
             index: 0,
             items: vec![text(0, text_content)],
+            is_final: false,
+            translation: None,
         }
     }
 
@@ -1311,6 +1317,8 @@ mod tests {
             id: "segment-1".to_owned(),
             index: 1,
             items: Vec::new(),
+            is_final: false,
+            translation: None,
         };
         gate.reset_with_emitted(&empty_next);
 

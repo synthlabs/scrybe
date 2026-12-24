@@ -40,6 +40,7 @@ export function settingsValues(state) {
         current_device: state.current_device,
         segmentation: state.segmentation,
         transcription_settings: state.transcription_settings,
+        translation: state.translation,
     });
 }
 
@@ -90,6 +91,11 @@ export function reconcileValues(draft, baseline, saved) {
                 saved.transcription_settings.endpoint,
             ),
         },
+        translation: mergeFields(
+            draft.translation,
+            baseline.translation,
+            saved.translation,
+        ),
     };
 }
 

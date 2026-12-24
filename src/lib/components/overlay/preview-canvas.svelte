@@ -4,7 +4,15 @@
     import CaptionSample from "./caption-sample.svelte";
     import { anchorFactors } from "$lib/overlay/placement.js";
     import { m as msgs } from "$lib/paraglide/messages";
-    let { config, text }: { config: OverlayConfig; text: string } = $props();
+    let {
+        config,
+        text,
+        secondary_text = "",
+    }: {
+        config: OverlayConfig;
+        text: string;
+        secondary_text?: string;
+    } = $props();
     let element: HTMLDivElement;
     let width = $state(640);
     const factors = $derived(anchorFactors(config.layout.anchor));
@@ -36,6 +44,7 @@
 >
     <CaptionSample
         {text}
+        {secondary_text}
         style={config.style}
         max_width={Math.max(1, Math.min(config.layout.max_width, width))}
     />
